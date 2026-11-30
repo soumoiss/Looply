@@ -45,7 +45,11 @@ function maintenanceScreen(reason = 'maintenance') {
       retry.textContent = "Tentar novamente";
       retry.style.cssText = "background:var(--primary,#7010b0);color:#fff;border:0;padding:12px 24px;border-radius:14px;font:600 15px system-ui,sans-serif;min-height:44px;cursor:pointer";
       retry.onclick = () => window.location.reload();
-      screen.append(retry);
+      const archive = document.createElement("a");
+      archive.href = new URL("contingencia.html", document.baseURI).href;
+      archive.textContent = "Consultar acervo original (Supabase)";
+      archive.style.cssText = "color:var(--primary,#7010b0);font:700 14px system-ui,sans-serif;text-decoration:underline;padding:10px";
+      screen.append(retry, archive);
     }
     if (reason === "suspended") {
       const leave = document.createElement("button");
