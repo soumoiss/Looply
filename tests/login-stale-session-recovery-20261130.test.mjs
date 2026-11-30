@@ -21,6 +21,8 @@ test("protected pages retain fail-closed maintenance & suspension gate",()=>{
  assert.match(source,/if \(access\?\.suspended === true\) throw Error\("user_suspended"\)/);
  assert.match(source,/await evaluateMaintenanceAccess\(/);
  assert.match(source,/const CHECK_EVERY_MS = 60000/);
+ assert.match(source,/archive\.href = new URL\("contingencia.html", document\.baseURI\)\.href/);
+ assert.match(source,/Consultar acervo original \(Supabase\)/);
  assert.doesNotMatch(source,/sessionStorage\.clear\(|localStorage\.clear\(/);
 });
 test("actual credentials still require verified Neon Auth and server-side profile",()=>{
