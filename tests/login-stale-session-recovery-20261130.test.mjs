@@ -6,8 +6,8 @@ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
 test("login routes remain accessible even with a stale session and Neon HTTP 402",()=>{
  const source=read("src/maintenance-gate.js");
  const method=source.slice(source.indexOf("async function verifyAccess() {"),source.indexOf("async function check()"));
- assert.match(method,/login\\\|login-neon\\\|login-teste/);
- assert.match(method,/location\\.pathname\\)\\) return true/);
+ assert.ok(method.includes("login|login-neon|login-teste"));
+ assert.ok(method.includes("location.pathname)) return true;"));
  assert.ok(method.indexOf("return true;")<method.indexOf("await activeSession()"),"login must be exempt before session lookup");
  assert.ok(method.indexOf("return true;")<method.indexOf("v54_self_account_access"),"login form must not be hidden by account access RPC outage");
  assert.match(method,/await evaluateMaintenanceAccess\(/);
