@@ -88,6 +88,10 @@ export async function verifiedPeixinhoAdmin() {
 }
 
 async function verifyAccess() {
+  // Public login routes contain no protected account data. A stale local
+  // session must NEVER make an offline Neon maintenance check replace the
+  // credential form. Auth and RLS remain mandatory on actual app routes.
+  if (/\/(?:login|login-neon|login-teste)\.html$/i.test(location.pathname)) return true;
   let session;
   try {
     session = await activeSession();
