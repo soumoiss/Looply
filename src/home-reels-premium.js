@@ -142,7 +142,7 @@ export function mountPremiumSurface({root,client,user,profile,mode="native",refr
   // O modal e o recibo de leitura continuam pertencendo a secret-messages.js.
   if(isHome){
     void client.from("secret_messages").select("id,title,created_at")
-      .eq("recipient_id",ownId).eq("is_read",false)
+      .eq("recipient_id",profile.id).eq("is_read",false)
       .order("created_at",{ascending:true}).limit(1).maybeSingle()
       .then(({data,error})=>{
         if(error||!data||!root.isConnected)return;
@@ -153,7 +153,7 @@ export function mountPremiumSurface({root,client,user,profile,mode="native",refr
           const existing=document.querySelector("[data-secret-vip-modal]");
           if(existing){
             existing.querySelector("button")?.focus();
-          }else{void mountSecretMessages(client,ownId);}
+          }else{void mountSecretMessages(client,profile.id);}
         };
         by(scene,"#extras")?.append(button);
       }).catch(()=>{});
