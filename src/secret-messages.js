@@ -26,6 +26,7 @@ export async function mountSecretMessages(client, userId, isAdmin = false) {
       mediaUrl = data?.signedUrl || "";
     } catch (error) { console.warn("Secret VIP media unavailable", error); }
   }
+  if (document.querySelector("[data-secret-vip-modal]")) return;
 
   const overlay = document.createElement("div");
   overlay.className = "secret-vip-overlay";
@@ -47,14 +48,21 @@ export async function mountSecretMessages(client, userId, isAdmin = false) {
   overlay.querySelector(".secret-vip-content").textContent = record.content;
   document.body.append(overlay);
   document.body.classList.add("secret-vip-open");
-  const close = () => {
+  const close = (acknowledged = false) => {
+    if (overlay.classList.contains("is-closing")) return;
     overlay.classList.add("is-closing");
-    window.setTimeout(() => { overlay.remove(); document.body.classList.remove("secret-vip-open"); }, 180);
+    window.setTimeout(() => {
+      overlay.remove();
+      document.body.classList.remove("secret-vip-open");
+      if (acknowledged) window.dispatchEvent(new Event("looply:secret-message-read"));
+    }, 180);
   };
-  overlay.querySelector("[data-secret-close]").addEventListener("click", close);
-  overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
   const mark = overlay.querySelector("[data-secret-mark-read]");
+  const dismiss = () => { if (!mark.disabled) close(); };
+  overlay.querySelector("[data-secret-close]").addEventListener("click", dismiss);
+  overlay.addEventListener("click", (event) => { if (event.target === overlay) dismiss(); });
   mark.addEventListener("click", async () => {
+    if (overlay.classList.contains("is-closing")) return;
     mark.disabled = true;
     const status = overlay.querySelector("[data-secret-status]");
     status.textContent = "Guardando seu recado…";
@@ -64,12 +72,15 @@ export async function mountSecretMessages(client, userId, isAdmin = false) {
         .eq("id", record.id).eq("recipient_id", userId).eq("is_read", false)
         .select("id,is_read,read_at");
       if (error) throw error;
-      if (!Array.isArray(data) || data.length !== 1 || data[0]?.id !== record.id
-          || data[0]?.is_read !== true || !data[0]?.read_at)
-        throw Error("vip_read_receipt_not_confirmed");
+      const saved = row => row?.id === record.id && row.is_read === true && Boolean(row.read_at);
+      if (!Array.isArray(data) || data.length !== 1 || !saved(data[0])) {
+        const receipt = await client.from("secret_messages").select("id,is_read,read_at")
+          .eq("id", record.id).eq("recipient_id", userId).maybeSingle();
+        if (receipt.error || !saved(receipt.data)) throw Error("vip_read_receipt_not_confirmed");
+      }
       overlay.classList.add("secret-vip-celebrate");
       status.textContent = "Recado guardado com carinho ❤️";
-      window.setTimeout(close, 750);
+      window.setTimeout(() => close(true), 750);
     } catch (error) {
       console.error("Secret VIP mark-read failed", error);
       status.textContent = "Não foi possível marcar como lido. Confira sua conexão e tente novamente.";

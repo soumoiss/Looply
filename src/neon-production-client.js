@@ -469,75 +469,84 @@ function secureAdminInitialPassword() {
   crypto.getRandomValues(bytes);
   return [...bytes].map(byte=>alphabet[byte%alphabet.length]).join("");
 }
+const pendingAdminProfiles = new Map();
+
 async function adminCreateUser(body) {
-  const username=String(body?.username||"").trim().toLowerCase();
+  const username=String(body?.username||"").trim().toLowerCase().replace(/^@/,"");
   // All newly created accounts use a stable, nonpersonal login alias.
   // This makes username + password work regardless of the admin's form values.
   const email=/^[a-z0-9_]{3,30}$/.test(username)?username+"@loooply.app":"";
   const displayName=String(body?.displayName||"").trim();
   const playlistUrl=String(body?.playlistUrl||"").trim();
-  const password=body?.password||secureAdminInitialPassword();
-  const temporaryPassword=body?.password?"":password;
+  const suppliedPassword=typeof body?.password==="string"?body.password:"";
+  const password=suppliedPassword||secureAdminInitialPassword();
   if(!/^[a-z0-9_]{3,30}$/.test(username)
     || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     || !displayName || displayName.length>80
-    || password.length<8 || password.length>72
-    || (playlistUrl && !/^https:\/\/(?:www\.|music\.)?youtube\.com\/playlist\?list=[A-Za-z0-9_-]{1,100}(?:&[A-Za-z0-9_=&%-]*)?$/.test(playlistUrl))) {
-    return {data:null,error:{message:"admin_invalid_user_details"}};
+    || password.length<8 || password.length>72) {
+    return {data:null,error:{message:"Confira o usuário, o nome e a senha de 8 a 72 caracteres."}};
   }
+  if (playlistUrl && !/^https:\/\/(www\.|music\.)?youtube\.com\/playlist\?list=[A-Za-z0-9_-]{1,100}(&[A-Za-z0-9_=&%-]*)?$/.test(playlistUrl))
+    return {data:null,error:{message:"Informe o link completo de uma playlist do YouTube."}};
   const authorized=await adminFunctionInvoke({body:{action:"status"}});
   if(authorized.error||authorized.data?.isAdmin!==true)
     return {data:null,error:authorized.error||{message:"admin_forbidden"}};
   try {
-    // Avoid orphaned Better Auth identities when this username is already
-    // allocated in the legacy profile table. The RPC repeats validation to
-    // guard concurrency; this preflight catches the common admin form error.
     const sessionBeforeCreate=await activeSession();
     if(!sessionBeforeCreate?.access_token)throw Error("neon_session_required");
-    const availability=await fetch(config.data+"/rpc/v12_admin_action",{
-      method:"POST",cache:"no-store",
-      headers:{authorization:"Bearer "+sessionBeforeCreate.access_token,
-        accept:"application/json","content-type":"application/json"},
-      body:JSON.stringify({p_action:"user_check_availability",
-        p_payload:{username,email,purpose:"Conferir disponibilidade antes de cadastrar usuário"}})
-    });
-    if(!availability.ok)throw Error("admin_username_preflight_unavailable");
-    const available=await availability.json().catch(()=>null);
-    if(!available||typeof available!=="object"
-      ||typeof available.usernameAvailable!=="boolean"
-      ||typeof available.emailAvailable!=="boolean")
-      throw Error("admin_username_preflight_invalid");
-    if(!available.usernameAvailable)throw Error("username_already_exists");
-    if(!available.emailAvailable)throw Error("email_already_exists");
-    // The SupabaseAuthAdapter exposes an undefined .admin facade; its own
-    // Better Auth instance carries the authenticated browser session and the
-    // real Admin plugin. A new unauthenticated createClient() cannot safely
-    // issue admin calls on behalf of the currently signed-in Peixinho.
-    const adminApi=neon.auth?.getBetterAuthInstance?.()?.admin ||
-      neon.auth?.admin;
-    if(typeof adminApi?.createUser!=="function")
-      throw Error("neon_auth_admin_create_user_unavailable");
-    const created=await adminApi.createUser({
-      email,password,name:displayName,role:"user"
-    });
-    if(created.error) throw Error(created.error.message||"neon_auth_create_user_failed");
-    const neonUserId=created.data?.user?.id||created.data?.id;
-    if(!/^[0-9a-f-]{36}$/i.test(String(neonUserId||"")))
-      throw Error("neon_auth_user_id_not_confirmed");
-    const session=await activeSession();
-    if(!session?.access_token)throw Error("neon_session_required");
-    const linked=await fetch(config.data+"/rpc/v12_admin_finish_signup",{
-      method:"POST",cache:"no-store",
-      headers:{authorization:"Bearer "+session.access_token,accept:"application/json","content-type":"application/json"},
-      body:JSON.stringify({
-        p_neon_user_id:neonUserId,p_username:username,p_email:email,
-        p_display_name:displayName,p_playlist_url:playlistUrl||null
-      })
-    });
-    const linkedData=await linked.json().catch(()=>null);
-    if(!linked.ok||linkedData?.created!==true)
-      throw Error("neon_auth_created_profile_link_failed: "+String(linkedData?.message||linked.status));
-    return {data:{...linkedData,temporaryPassword},error:null};
+    const pendingKey=sessionBeforeCreate.user.id+":"+username;
+    let pending=pendingAdminProfiles.get(pendingKey);
+    if (pending && suppliedPassword!==pending.suppliedPassword)
+      throw Error("Repita a senha inicial que você usou na primeira tentativa.");
+    if (!pending) {
+      const availability=await fetch(config.data+"/rpc/v12_admin_action",{
+        method:"POST",cache:"no-store",
+        headers:{authorization:"Bearer "+sessionBeforeCreate.access_token,
+          accept:"application/json","content-type":"application/json"},
+        body:JSON.stringify({p_action:"user_check_availability",
+          p_payload:{username,email,purpose:"Conferir disponibilidade antes de cadastrar usuário"}})
+      });
+      if(!availability.ok)throw Error("admin_username_preflight_unavailable");
+      const available=await availability.json().catch(()=>null);
+      if(!available||typeof available.usernameAvailable!=="boolean"
+        ||typeof available.emailAvailable!=="boolean")
+        throw Error("admin_username_preflight_invalid");
+      if(!available.usernameAvailable)throw Error("username_already_exists");
+      if(!available.emailAvailable || emailOf(username)!==email)throw Error("email_already_exists");
+      const adminApi=neon.auth?.getBetterAuthInstance?.()?.admin || neon.auth?.admin;
+      if(typeof adminApi?.createUser!=="function")
+        throw Error("neon_auth_admin_create_user_unavailable");
+      const created=await adminApi.createUser({email,password,name:displayName,role:"user"});
+      if(created.error) throw Error(created.error.message||"neon_auth_create_user_failed");
+      const neonUserId=created.data?.user?.id||created.data?.id;
+      if(!/^[0-9a-f-]{36}$/i.test(String(neonUserId||"")))
+        throw Error("neon_auth_user_id_not_confirmed");
+      pending={neonUserId,suppliedPassword,temporaryPassword:suppliedPassword?"":password};
+      pendingAdminProfiles.set(pendingKey,pending);
+    }
+    let linkedData;
+    try {
+      const linked=await fetch(config.data+"/rpc/v12_admin_finish_signup",{
+        method:"POST",cache:"no-store",
+        headers:{authorization:"Bearer "+sessionBeforeCreate.access_token,accept:"application/json","content-type":"application/json"},
+        body:JSON.stringify({
+          p_neon_user_id:pending.neonUserId,p_username:username,p_email:email,
+          p_display_name:displayName,p_playlist_url:playlistUrl||null
+        })
+      });
+      linkedData=await linked.json().catch(()=>null);
+      if(!linked.ok||linkedData?.created!==true) throw Error("neon_auth_created_profile_link_failed");
+    } catch {
+      // If the response was lost after the commit, confirm the verified link
+      // before returning success. An unlinked Auth identity can be retried.
+      const {data}=await adminFunctionInvoke({body:{action:"users_list",resourceType:"profiles"}});
+      const linkedUser=data?.users?.find(user=>user.username===username&&user.email?.toLowerCase()===email);
+      if (!linkedUser?.id)
+        throw Error("O perfil ainda não foi vinculado. Tente cadastrar novamente nesta mesma aba.");
+      linkedData={created:true,userId:linkedUser.id,username};
+    }
+    pendingAdminProfiles.delete(pendingKey);
+    return {data:{...linkedData,temporaryPassword:pending.temporaryPassword},error:null};
   }catch(error){
     return {data:null,error:{message:String(error?.message||"neon_admin_create_user_unavailable")}};
   }
@@ -648,6 +657,7 @@ export const looplyClient = Object.freeze({
       // account even when a page forgets to explicitly unregister it.
       await unregisterAndroidFcmDevice().catch(() => false);
       principalCache.clear();
+      pendingAdminProfiles.clear();
       return neon.auth.signOut();
     },
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),

@@ -141,22 +141,28 @@ export function mountPremiumSurface({root,client,user,profile,mode="native",refr
   // Exibir Recado secreto apenas quando há uma mensagem real e ainda não lida.
   // O modal e o recibo de leitura continuam pertencendo a secret-messages.js.
   if(isHome){
-    void client.from("secret_messages").select("id,title,created_at")
-      .eq("recipient_id",profile.id).eq("is_read",false)
-      .order("created_at",{ascending:true}).limit(1).maybeSingle()
-      .then(({data,error})=>{
-        if(error||!data||!root.isConnected)return;
-        const button=makeButton("","sec1","Abrir recado secreto");
-        button.innerHTML='<span class="wx" aria-hidden="true">✉</span><span><b>Recado secreto</b><small></small></span>';
-        text(by(button,"small"),data.title||"");
-        button.onclick=()=>{
-          const existing=document.querySelector("[data-secret-vip-modal]");
-          if(existing){
-            existing.querySelector("button")?.focus();
-          }else{void mountSecretMessages(client,profile.id);}
-        };
-        by(scene,"#extras")?.append(button);
-      }).catch(()=>{});
+    const button=makeButton("","sec1","Abrir recado secreto");
+    button.innerHTML='<span class="wx" aria-hidden="true">✉</span><span><b>Recado secreto</b><small></small></span>';
+    button.onclick=()=>{
+      const existing=document.querySelector("[data-secret-vip-modal]");
+      if (existing) existing.querySelector("button")?.focus();
+      else void mountSecretMessages(client,profile.id);
+    };
+    const refreshVipShortcut = async () => {
+      const {data,error}=await client.from("secret_messages").select("id,title")
+        .eq("recipient_id",profile.id).eq("is_read",false)
+        .order("created_at",{ascending:true}).limit(1).maybeSingle();
+      if (error || !root.isConnected) return;
+      if (!data) {
+        button.remove();
+        return;
+      }
+      text(by(button,"small"),data.title||"");
+      if (!button.isConnected) by(scene,"#extras")?.append(button);
+    };
+    void refreshVipShortcut();
+    window.addEventListener("looply:secret-message-read",refreshVipShortcut);
+    window.addEventListener("pagehide",()=>window.removeEventListener("looply:secret-message-read",refreshVipShortcut),{once:true});
   }
   const toolbar=by(scene,"#ftool"),search=by(scene,"#q");
   const gridButton=by(toolbar,"[data-premium-grid]");
