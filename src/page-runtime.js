@@ -5,6 +5,7 @@ import { looplyClient as supabase, selfProfile, unregisterAndroidFcmDevice, NEON
 import { applyProfilePreferences } from "./theme.js";
 import { setupGlobalCallListener } from "./global-call-listener.js?v=incoming-handoff-20261030";
 import { mountGlobalAnnouncements } from "./global-announcements.js";
+import { mountSecretMessages } from "./secret-messages.js";
 import { startAdminPresenceTracking, clearAdminPresenceSession } from "./admin-presence.js?v=one-entry-20261031";
 import { registerLooplyServiceWorker } from "./service-worker.js";
 import { mountPullToRefresh } from "./pull-to-refresh.js";
@@ -372,6 +373,10 @@ export async function mountAppPage({ page, adminOnly = false, render }) {
   void mountGlobalAnnouncements({ client: supabase, user, profileId: profile.id })
     .then((cleanup) => { stopGlobalAnnouncements = cleanup; })
     .catch((error) => console.warn("Looply global announcements could not start", error));
+
+  // VIP recipient_id uses the legacy Looply profile UUID, never the Neon Auth
+  // account UUID. This global mount also works from Cartas, Música, Chat etc.
+  if (!isAdmin) void mountSecretMessages(supabase, profile.id, false);
 
   void mountLetterEventNotices(supabase,user,page);
 
