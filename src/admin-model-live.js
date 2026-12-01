@@ -182,12 +182,13 @@ async function createUser(root){
   form(root,[
     {key:'username',label:'Username',required:true,minlength:3},
     {key:'displayName',label:'Nome completo',required:true},
-    {key:'playlistUrl',label:'Playlist do YouTube'},
-    {key:'password',label:'Senha inicial',type:'password'},
+    {key:'playlistUrl',label:'Playlist do YouTube (opcional)'},
+    {key:'password',label:'Senha inicial (opcional)',type:'password'},
     {key:'confirm',label:'Confirmar senha',type:'password'}
   ],'Cadastrar',async data=>{
-    data.username=String(data.username||'').trim().toLowerCase();
+    data.username=String(data.username||'').trim().toLowerCase().replace(/^@/,'');
     data.displayName=String(data.displayName||'').trim();
+    data.playlistUrl=String(data.playlistUrl||'').trim();
     if(!/^[a-z0-9_]{3,30}$/.test(data.username))
       throw Error('Username deve ter de 3 a 30 caracteres: letras, números ou _.');
     if(!data.displayName||data.displayName.length>80)
@@ -195,9 +196,15 @@ async function createUser(root){
     if(data.password!==data.confirm)throw Error('As senhas não coincidem.');
     if(data.password&&(data.password.length<8||data.password.length>72))
       throw Error('A senha precisa ter entre 8 e 72 caracteres.');
+    // Validate BEFORE Neon Auth provisions a user. Otherwise an invalid
+    // playlist makes the later profile-link RPC reject and orphans the account.
+    if(data.playlistUrl&&!/^https:\/\/(?:www\.|music\.)?youtube\.com\/playlist\?list=[A-Za-z0-9_-]{1,100}(?:&[A-Za-z0-9_=&%-]*)?$/.test(data.playlistUrl))
+      throw Error('A playlist deve ser uma URL válida do YouTube.');
     const result=await callAction('user_create_with_password',data);
     if(result?.created!==true||!/^[0-9a-f-]{36}$/i.test(String(result.userId||'')))
-      throw Error('A criação da conta não foi confirmada no servidor.');
+      throw Error('A criação da conta não foi confirmada no servidor. Não repita sem consultar a lista de contas.');
+    // The server has committed the verified auth/profile link at this point.
+    // Do not create a second auth identity merely to refresh the user list.
     return result;
   });
 }
