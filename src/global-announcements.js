@@ -145,34 +145,60 @@ export async function mountGlobalAnnouncements({ client, user, profileId }) {
     } finally {preparing.delete(announcement.id);}
   }
 
+  // Neon realtime only handles conversation signals; postgres_changes channels
+  // are not delivered. Poll moderately so announcements reach ALREADY OPEN
+  // tabs without a reload, while keeping Free-tier egress under control.
+  const REFRESH_MS = 120000;
+  const MIN_REFRESH_GAP_MS = 30000;
+  let lastRefreshAt = 0;
+  let refreshInFlight = null;
+  async function refreshAnnouncements() {
+    if (disposed || document.visibilityState === "hidden") return;
+    if (refreshInFlight) return refreshInFlight;
+    lastRefreshAt = Date.now();
+    refreshInFlight = (async () => {
+      try {
+        const now = new Date().toISOString();
+        const { data: announcements, error } = await client.from("global_announcements")
+          .select("id,title,body,media_url,created_at,starts_at,expires_at,is_active")
+          .eq("is_active", true)
+          .lte("starts_at", now)
+          .or(`expires_at.is.null,expires_at.gt.${now}`)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (error) throw error;
+        const ids = (announcements || []).map(item => item.id);
+        if (ids.length) {
+          const { data: reads, error: readsError } = await client.from("global_announcement_reads")
+            .select("announcement_id").eq("user_id", receiptUserId).in("announcement_id", ids);
+          if (readsError) throw readsError;
+          for (const row of reads || []) knownRead.add(row.announcement_id);
+        }
+        for (const item of announcements || []) void enqueue(item);
+      } catch (error) {
+        console.warn("Looply global announcements could not be loaded", error);
+      }
+    })();
+    try { await refreshInFlight; }
+    finally { refreshInFlight = null; }
+  }
+  const onResume = () => {
+    if (disposed || document.visibilityState === "hidden") return;
+    if (Date.now() - lastRefreshAt >= MIN_REFRESH_GAP_MS) void refreshAnnouncements();
+  };
   const channel = client.channel(`looply-announcements-${user.id}`)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "global_announcements" }, ({ new: announcement }) => { void enqueue(announcement); })
     .subscribe();
-
-  try {
-    const now = new Date().toISOString();
-    const { data: announcements, error } = await client.from("global_announcements")
-      .select("id,title,body,media_url,created_at,starts_at,expires_at,is_active")
-      .eq("is_active", true)
-      .lte("starts_at", now)
-      .or(`expires_at.is.null,expires_at.gt.${now}`)
-      .order("created_at", { ascending: false })
-      .limit(50);
-    if (error) throw error;
-    const ids = (announcements || []).map((item) => item.id);
-    if (ids.length) {
-      const { data: reads, error: readsError } = await client.from("global_announcement_reads")
-        .select("announcement_id").eq("user_id", receiptUserId).in("announcement_id", ids);
-      if (readsError) throw readsError;
-      (reads || []).forEach((row) => knownRead.add(row.announcement_id));
-    }
-    (announcements || []).forEach(item => { void enqueue(item); });
-  } catch (error) {
-    console.warn("Looply global announcements could not be loaded", error);
-  }
+  await refreshAnnouncements();
+  const timer = window.setInterval(onResume, REFRESH_MS);
+  window.addEventListener("focus", onResume);
+  document.addEventListener("visibilitychange", onResume);
 
   return () => {
     disposed = true;
+    window.clearInterval(timer);
+    window.removeEventListener("focus", onResume);
+    document.removeEventListener("visibilitychange", onResume);
     queued.clear();
     currentOverlay?.remove();
     currentOverlay = null;

@@ -44,7 +44,7 @@ function backModal(){if(modalStack.length>1){modalStack.pop();drawModal()}else d
 $('#mback').onclick=backModal;$('#mx2').onclick=()=>dialog.close();dialog.onclick=e=>{if(e.target===dialog)dialog.close()};dialog.onclose=()=>{modalStack=[]};
 function showFailure(root,error){root.replaceChildren();const message=String(error?.message||error||'Falha no servidor');root.append(el('p','cnt',message));toast(message,true)}
 function waiting(root){root.replaceChildren(el('p','cnt','Carregando…'))}
-function form(root,fields,caption,handler){const node=el('form','frm');for(const f of fields){const label=el('label','f'),title=el('span',null,f.label),input=f.type==='textarea'?el('textarea'):f.type==='select'?el('select'):el('input');input.name=f.key;if(f.type==='select'){for(const [value,text] of f.options||[]){const op=el('option',null,text);op.value=value;input.append(op)}}else if(f.type!=='textarea')input.type=f.type||'text';input.value=f.value??'';input.required=!!f.required;if(f.minlength)input.minLength=f.minlength;label.append(title,input);node.append(label)}const submit=el('button','btn main',caption);submit.type='submit';node.append(submit);node.onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(node).entries());submit.disabled=true;try{const saved=await handler(data);if(saved?.temporaryPassword){node.replaceChildren(el('h3','sec','Senha temporária'),el('pre','js',saved.temporaryPassword));toast('Conta criada no servidor');await refreshDashboard();return}toast('Salvo no servidor');dialog.close();await refreshDashboard()}catch(error){toast(error.message,true)}finally{submit.disabled=false}};root.append(node);return node}
+function form(root,fields,caption,handler){const node=el('form','frm');for(const f of fields){const label=el('label','f'),title=el('span',null,f.label),input=f.type==='textarea'?el('textarea'):f.type==='select'?el('select'):el('input');input.name=f.key;if(f.type==='select'){for(const [value,text] of f.options||[]){const op=el('option',null,text);op.value=value;input.append(op)}}else if(f.type!=='textarea')input.type=f.type||'text';input.value=f.value??'';input.required=!!f.required;if(f.minlength)input.minLength=f.minlength;label.append(title,input);node.append(label)}const submit=el('button','btn main',caption);submit.type='submit';const feedback=el('p','cnt');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');node.append(submit,feedback);node.onsubmit=async event=>{event.preventDefault();const data=Object.fromEntries(new FormData(node).entries());submit.disabled=true;feedback.textContent='Salvando no servidor…';try{const saved=await handler(data);if(saved?.temporaryPassword){node.replaceChildren(el('h3','sec','Senha temporária'),el('pre','js',saved.temporaryPassword));toast('Conta criada no servidor');await refreshDashboard();return}toast('Salvo no servidor');dialog.close();await refreshDashboard()}catch(error){const message=String(error?.message||'Operação não confirmada no servidor');feedback.textContent=message;toast(message,true)}finally{submit.disabled=false}};root.append(node);return node}
 function confirmAction(label,action){openView('Confirmar',root=>{root.append(el('div','card',label));const buttons=el('div','bg2');buttons.append(makeButton('Confirmar',async()=>{try{await action();toast('Concluído no servidor');modalStack.pop();if(modalStack.length)drawModal();else dialog.close();await refreshDashboard()}catch(error){toast(error.message,true)}},'dg'),makeButton('Cancelar',backModal));root.append(buttons)})}
 async function callAction(action,payload={}){
  if(!verified)throw Error('Acesso administrativo não autorizado');
@@ -182,12 +182,13 @@ async function createUser(root){
   form(root,[
     {key:'username',label:'Username',required:true,minlength:3},
     {key:'displayName',label:'Nome completo',required:true},
-    {key:'playlistUrl',label:'Playlist do YouTube'},
-    {key:'password',label:'Senha inicial',type:'password'},
+    {key:'playlistUrl',label:'Playlist do YouTube (opcional)'},
+    {key:'password',label:'Senha inicial (opcional)',type:'password'},
     {key:'confirm',label:'Confirmar senha',type:'password'}
   ],'Cadastrar',async data=>{
-    data.username=String(data.username||'').trim().toLowerCase();
+    data.username=String(data.username||'').trim().toLowerCase().replace(/^@/,'');
     data.displayName=String(data.displayName||'').trim();
+    data.playlistUrl=String(data.playlistUrl||'').trim();
     if(!/^[a-z0-9_]{3,30}$/.test(data.username))
       throw Error('Username deve ter de 3 a 30 caracteres: letras, números ou _.');
     if(!data.displayName||data.displayName.length>80)
@@ -195,9 +196,15 @@ async function createUser(root){
     if(data.password!==data.confirm)throw Error('As senhas não coincidem.');
     if(data.password&&(data.password.length<8||data.password.length>72))
       throw Error('A senha precisa ter entre 8 e 72 caracteres.');
+    // Validate BEFORE Neon Auth provisions a user. Otherwise an invalid
+    // playlist makes the later profile-link RPC reject and orphans the account.
+    if(data.playlistUrl&&!/^https:\/\/(?:www\.|music\.)?youtube\.com\/playlist\?list=[A-Za-z0-9_-]{1,100}(?:&[A-Za-z0-9_=&%-]*)?$/.test(data.playlistUrl))
+      throw Error('A playlist deve ser uma URL válida do YouTube.');
     const result=await callAction('user_create_with_password',data);
     if(result?.created!==true||!/^[0-9a-f-]{36}$/i.test(String(result.userId||'')))
-      throw Error('A criação da conta não foi confirmada no servidor.');
+      throw Error('A criação da conta não foi confirmada no servidor. Não repita sem consultar a lista de contas.');
+    // The server has committed the verified auth/profile link at this point.
+    // Do not create a second auth identity merely to refresh the user list.
     return result;
   });
 }
@@ -210,11 +217,109 @@ async function listScheduled(root){waiting(root);try{const rows=await directRead
 async function settingsForm(root,area){waiting(root);const settings=await looplyClient.from('app_settings').select('*').eq('id',1).single();if(settings.error)throw Error(settings.error.message);const s=settings.data||{};
  const fields=area==='maint'?[{key:'maintenance_mode',label:'Modo de manutenção',type:'select',options:[['true','Ativado'],['false','Desativado']],value:String(!!s.maintenance_mode)},{key:'maintenance_message',label:'Mensagem',value:s.maintenance_message||''}]:area==='welcome'?[{key:'welcome_banner_text',label:'Boas-vindas',type:'textarea',value:s.welcome_banner_text||''}]:[{key:'music_of_the_day_title',label:'Música do dia',value:s.music_of_the_day_title||''},{key:'music_of_the_day_url',label:'URL do YouTube',value:s.music_of_the_day_url||''}];root.replaceChildren();form(root,fields,'Salvar',values=>callAction('app_settings_update',{settings:area==='maint'?{...values,maintenance_mode:values.maintenance_mode==='true'}:values}));
 }
-async function broadcasts(root){waiting(root);const result=await callAction('broadcast_list');const items=result.announcements||[];root.replaceChildren();const list=el('div');root.append(makeButton('Publicar comunicado',()=>openView('Novo comunicado',b=>form(b,[{key:'title',label:'Título',required:true},{key:'body',label:'Mensagem',type:'textarea',required:true},{key:'expiresAt',label:'Expira em',type:'datetime-local'}],'Publicar',d=>callAction('broadcast_create',{...d,expiresAt:d.expiresAt||null}))),'main'));
- root.append(list);presentRows(list,items,row=>openView(row.title||'Comunicado',b=>{recordInline(b,row);if(row.is_active)b.append(makeButton('Desativar',()=>confirmAction(`Desativar ${row.title}?`,()=>callAction('broadcast_deactivate',{announcementId:row.id})),'dg'))}),{label:'comunicados'});
+async function broadcasts(root){
+  waiting(root);
+  const result=await callAction('broadcast_list');
+  if(!Array.isArray(result?.announcements))throw Error('Histórico de comunicados indisponível.');
+  const items=result.announcements;
+  root.replaceChildren();
+  const list=el('div');
+  const buttons=el('div','bg2');
+  buttons.append(
+    makeButton('Publicar comunicado',()=>openView('Novo comunicado',b=>form(b,[
+      {key:'title',label:'Título',required:true},
+      {key:'body',label:'Mensagem para todas as contas',type:'textarea',required:true},
+      {key:'expiresAt',label:'Expira em (opcional)',type:'datetime-local'}
+    ],'Publicar',async data=>{
+      const title=String(data.title||'').trim(),body=String(data.body||'').trim();
+      if(!title||title.length>120||!body||body.length>4000)
+        throw Error('Informe título e mensagem válidos.');
+      let expiresAt=null;
+      if(data.expiresAt){
+        const expiry=new Date(data.expiresAt);
+        if(!Number.isFinite(expiry.valueOf())||expiry.valueOf()<=Date.now())
+          throw Error('A expiração deve ser uma data futura.');
+        expiresAt=expiry.toISOString();
+      }
+      const created=await callAction('broadcast_create',{title,body,expiresAt});
+      if(!/^[0-9a-f-]{36}$/i.test(String(created?.announcement?.id||'')))
+        throw Error('O Neon não confirmou a publicação do comunicado.');
+      // The write is committed by the authenticated admin RPC. Rebuild the
+      // list asynchronously; failure to refresh must not invite double sends.
+      void broadcasts(root).catch(error=>toast('Comunicado publicado. Histórico: '+error.message,true));
+      return created;
+    })),'main'),
+    makeButton('Atualizar leituras',()=>{void broadcasts(root).catch(error=>showFailure(root,error));})
+  );
+  root.append(buttons,list);
+  presentRows(list,items,row=>openView(row.title||'Comunicado',b=>{
+    recordInline(b,row);
+    const reads=Array.isArray(row.readers)?row.readers:[];
+    b.append(el('p','cnt',`${Number(row.read_count||0)} de ${Number(row.recipient_count||0)} contas marcaram como lido`));
+    if(reads.length){
+      const details=el('details','card'),summary=el('summary',null,'Leituras por usuário');
+      details.append(summary);
+      for(const reader of reads){
+        const line=el('p','cnt',`@${reader.username||'usuário'} · ${reader.read_at?date(reader.read_at):'Não lido'}`);
+        details.append(line);
+      }
+      b.append(details);
+    }
+    if(row.is_active)b.append(makeButton('Desativar',()=>confirmAction(`Desativar ${row.title}?`,()=>callAction('broadcast_deactivate',{announcementId:row.id})),'dg'));
+  }),{label:'comunicados'});
 }
 function recordInline(root,row){const pre=el('pre','js');pre.textContent=JSON.stringify(cleanRecord(row),null,2);root.append(pre)}
-async function secrets(root){waiting(root);const result=await callAction('secret_list');root.replaceChildren();const list=el('div');root.append(makeButton('Novo recado secreto',()=>openView('Recado VIP',b=>form(b,[{key:'recipientId',label:'UUID destinatário',required:true},{key:'title',label:'Título'},{key:'content',label:'Recado',type:'textarea',required:true}],'Enviar',d=>callAction('secret_create',d))),'main'));root.append(list);presentRows(list,result.messages||[],row=>openView('Recado',b=>{recordInline(b,row);if(!row.is_read)b.append(makeButton('Cancelar',()=>confirmAction('Cancelar recado?',()=>callAction('secret_cancel',{secretId:row.id})),'dg'))}),{label:'recados'})}
+async function secrets(root){
+  waiting(root);
+  const result=await callAction('secret_list');
+  if(!Array.isArray(result?.messages))throw Error('Histórico VIP indisponível.');
+  root.replaceChildren();
+  const list=el('div'),buttons=el('div','bg2');
+  buttons.append(
+    makeButton('Novo recado secreto',()=>openView('Recado VIP',async b=>{
+      waiting(b);
+      const response=await callAction('users_list');
+      if(!Array.isArray(response?.users))throw Error('Não foi possível carregar os destinatários.');
+      const options=[['','Escolha um usuário…'],...response.users
+        .filter(user=>user.id&&user.username&&!user.suspended&&String(user.username).toLowerCase()!=='peixinho')
+        .sort((a,b)=>a.username.localeCompare(b.username,'pt-BR'))
+        .map(user=>[user.id,`${user.display_name||user.username} · @${user.username}`])];
+      b.replaceChildren();
+      if(options.length===1){b.append(el('p','cnt','Nenhum destinatário disponível.'));return}
+      form(b,[
+        {key:'recipientId',label:'Destinatário',type:'select',required:true,options},
+        {key:'title',label:'Título (opcional)'},
+        {key:'content',label:'Recado',type:'textarea',required:true}
+      ],'Enviar',async data=>{
+        if(!/^[0-9a-f-]{36}$/i.test(String(data.recipientId||''))
+          ||!String(data.content||'').trim()
+          ||String(data.content).trim().length>5000
+          ||String(data.title||'').length>160)
+          throw Error('Selecione um usuário e informe um recado válido.');
+        const saved=await callAction('secret_create',{
+          recipientId:data.recipientId,
+          title:String(data.title||'').trim(),
+          content:String(data.content).trim()
+        });
+        if(saved?.created!==true||!/^[0-9a-f-]{36}$/i.test(String(saved?.id||'')))
+          throw Error('O servidor não confirmou o envio do recado VIP.');
+        void secrets(root).catch(error=>toast('Recado enviado. Histórico: '+error.message,true));
+        return saved;
+      });
+    }),'main'),
+    makeButton('Atualizar histórico',()=>{void secrets(root).catch(error=>showFailure(root,error));})
+  );
+  root.append(buttons,list);
+  presentRows(list,result.messages,row=>openView('Recado',b=>{
+    b.append(el('p','cnt',`Para @${row.recipient?.username||'usuário'} · ${row.is_read?'Lido':'Aguardando leitura'}`));
+    recordInline(b,row);
+    if(!row.is_read)b.append(makeButton('Cancelar',()=>confirmAction('Cancelar recado?',async()=>{
+      const cancelled=await callAction('secret_cancel',{secretId:row.id});
+      if(cancelled?.cancelled!==true)throw Error('Cancelamento não confirmado.');
+      void secrets(root);
+    }),'dg'));
+  }),{label:'recados'});
+}
 function appearance(root){root.append(makeButton('Alternar tema',toggleTheme),makeButton('Alternar Matrix',toggleMatrix))}
 /** Diagnóstico somente de leitura, com verificações reais e sem tokens nos resultados. */
 async function dbHealth(root){

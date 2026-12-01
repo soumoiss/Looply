@@ -27,6 +27,9 @@ const WRITABLE = Object.freeze({
   archived_card_reads: ["card_id","user_id","read_at"],
   // RLS permits only the authenticated user to acknowledge active announcements.
   global_announcement_reads: ["announcement_id","user_id"],
+  // Only the recipient's own read receipt may be acknowledged; PostgreSQL RLS
+  // checks recipient_id=looply_legacy_uid(), is_read and read_at atomically.
+  secret_messages: ["is_read","read_at"],
   music_library: ["owner_id","title","artist","listen_url","note"],
   music_dedications: ["sender_id","recipient_id","title","artist","listen_url","dedication_note"],
   music_comments: ["dedication_id","author_id","body","visibility"],

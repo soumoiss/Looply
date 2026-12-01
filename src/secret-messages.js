@@ -59,10 +59,14 @@ export async function mountSecretMessages(client, userId, isAdmin = false) {
     const status = overlay.querySelector("[data-secret-status]");
     status.textContent = "Guardando seu recado…";
     try {
-      const { error } = await client.from("secret_messages")
+      const { data, error } = await client.from("secret_messages")
         .update({ is_read: true, read_at: new Date().toISOString() })
-        .eq("id", record.id).eq("recipient_id", userId).eq("is_read", false);
+        .eq("id", record.id).eq("recipient_id", userId).eq("is_read", false)
+        .select("id,is_read,read_at");
       if (error) throw error;
+      if (!Array.isArray(data) || data.length !== 1 || data[0]?.id !== record.id
+          || data[0]?.is_read !== true || !data[0]?.read_at)
+        throw Error("vip_read_receipt_not_confirmed");
       overlay.classList.add("secret-vip-celebrate");
       status.textContent = "Recado guardado com carinho ❤️";
       window.setTimeout(close, 750);
