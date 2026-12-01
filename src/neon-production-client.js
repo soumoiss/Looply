@@ -475,12 +475,14 @@ async function adminCreateUser(body) {
   // This makes username + password work regardless of the admin's form values.
   const email=/^[a-z0-9_]{3,30}$/.test(username)?username+"@loooply.app":"";
   const displayName=String(body?.displayName||"").trim();
+  const playlistUrl=String(body?.playlistUrl||"").trim();
   const password=body?.password||secureAdminInitialPassword();
   const temporaryPassword=body?.password?"":password;
   if(!/^[a-z0-9_]{3,30}$/.test(username)
     || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     || !displayName || displayName.length>80
-    || password.length<8 || password.length>72) {
+    || password.length<8 || password.length>72
+    || (playlistUrl && !/^https:\/\/(?:www\.|music\.)?youtube\.com\/playlist\?list=[A-Za-z0-9_-]{1,100}(?:&[A-Za-z0-9_=&%-]*)?$/.test(playlistUrl))) {
     return {data:null,error:{message:"admin_invalid_user_details"}};
   }
   const authorized=await adminFunctionInvoke({body:{action:"status"}});
@@ -529,7 +531,7 @@ async function adminCreateUser(body) {
       headers:{authorization:"Bearer "+session.access_token,accept:"application/json","content-type":"application/json"},
       body:JSON.stringify({
         p_neon_user_id:neonUserId,p_username:username,p_email:email,
-        p_display_name:displayName,p_playlist_url:body.playlistUrl||null
+        p_display_name:displayName,p_playlist_url:playlistUrl||null
       })
     });
     const linkedData=await linked.json().catch(()=>null);
