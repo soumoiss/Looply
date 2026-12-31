@@ -279,7 +279,7 @@ export async function deliverNotifications(env,{
       preview|| (item.source==="admin_event"&&happenedLabel?action+" · "+happenedLabel:action);
     // All other notification kinds retain generic actions without private text.
     const message={token:item.fcm_token,data,
-      android:{priority:["call","message","voice"].includes(kind)?"HIGH":"NORMAL",
+      android:{priority:"HIGH",
         ttl:kind==="call"?"30s":"86400s"}};
     let ok=false;
     try{
@@ -361,7 +361,11 @@ export async function dispatchImmediateChat(env,{
     "access-control-allow-methods":"POST,OPTIONS",
     "access-control-allow-headers":"authorization,content-type",
     "cache-control":"no-store","vary":"Origin"};
-  if(request.headers.get("origin")!==CALL_ORIGIN)
+  // Android's authenticated Direct Reply POST has no browser Origin.
+  // Keep browser origins restricted, but authorize originless native requests
+  // strictly through the Neon JWT/RLS RPC below.
+  const origin=request.headers.get("origin");
+  if(origin && origin!==CALL_ORIGIN)
     return Response.json({error:"forbidden_origin"},{status:403});
   if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
   if(request.method!=="POST")

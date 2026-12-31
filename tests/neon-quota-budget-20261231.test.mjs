@@ -142,3 +142,11 @@ test("every background timer that reaches Neon asks permission first", () => {
     assert.match(read(file), /ctivity\.allowed\(\)/, file);
   assert.match(read("src/fast-incoming-calls.js"), /activity\.allowed\(\{ graceMs/);
 });
+test("the native Android reply, which has no browser origin, still reaches validation", async () => {
+  const { dispatchImmediateChat } = await import("../backend/cloudflare/android-push-worker.mjs");
+  const headers = { authorization: "Bearer " + "a".repeat(40), "content-type": "application/json" };
+  const send = extra => dispatchImmediateChat({}, { request: new Request("https://w.dev/chat-notify", {
+    method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify({ messageId: "invalid" }) }) });
+  assert.equal((await send({})).status, 400, "originless native request is evaluated");
+  assert.equal((await send({ origin: "https://evil.example" })).status, 403);
+});
