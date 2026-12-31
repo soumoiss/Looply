@@ -77,18 +77,18 @@ export function setupGlobalCallListener(client, userId, profile) {
   const signal = async (call, type) => {
     if (!call?.conversationId) return;
     try {
+      // Callers listen on the authenticated Neon inbox. Answering only through
+      // the WebSocket room reported success but never reached them.
+      if (await fastInbox?.send({conversationId:call.conversationId,type,callId:call.payload?.callId||""})) return;
       if (call.channel) {
         const response = await call.channel.send({ type: "broadcast", event: "signal", payload: {
           type, conversationId: call.conversationId, senderId: userId, ...(call.payload?.callId ? { callId: call.payload.callId } : {})
         } });
         if (response === "ok" || response?.status === "ok") return;
       }
-      // The quick incoming inbox may ring before individual room subscriptions
-      // are ready. Replies still use authenticated Neon membership checks.
-      await fastInbox?.send({conversationId:call.conversationId,type,callId:call.payload?.callId||""});
+      console.warn("Looply global call response was not delivered");
     } catch (error) {
       console.warn("Looply global call response failed", error);
-      await fastInbox?.send({conversationId:call.conversationId,type,callId:call.payload?.callId||""});
     }
   };
   const showIncoming = (call, payload) => {

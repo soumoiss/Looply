@@ -1,9 +1,11 @@
+import { neonActivity } from "./neon-activity.js";
 // App-wide authenticated presence. Only an active foreground session keeps a
 // green dot alive; the server expires stale heartbeats after 85 seconds.
 export function startChatPresenceHeartbeat(client,{
   doc=globalThis.document,
   win=globalThis.window,
-  everyMs=28000
+  everyMs=40000,
+  activity=neonActivity
 }={}){
   if(!client?.rpc||!doc||!win)return ()=>{};
   let stopped=false,inFlight=false;
@@ -19,13 +21,15 @@ export function startChatPresenceHeartbeat(client,{
     }finally{inFlight=false;}
   };
   const onVisible=()=>{if(doc.visibilityState!=="hidden")void beat();};
-  const timer=win.setInterval(onVisible,everyMs);
+  const timer=win.setInterval(()=>{if(activity.allowed())onVisible();},everyMs);
+  const stopResume=activity.onResume(onVisible);
   doc.addEventListener("visibilitychange",onVisible);
   win.addEventListener("focus",onVisible);
   void beat();
   return ()=>{
     stopped=true;
     win.clearInterval(timer);
+    stopResume();
     doc.removeEventListener("visibilitychange",onVisible);
     win.removeEventListener("focus",onVisible);
   };

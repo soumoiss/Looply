@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import { icon } from "./icons.js";
 import { createCallIceGate } from "./call-ice-gate.js";
 import { createCallRingtone } from "./call-ringtone.js";
@@ -28,6 +29,8 @@ export function setupChatCalls(root, client, userId) {
   let answeringCall = false;
   let offerRetryTimer = null;
   let connectionTimer = null;
+  // Fast signaling only while a call is really being placed, answered or held.
+  const stopCallHold = neonActivity.hold(() => Boolean(pc || localStream || startingCall || answeringCall));
   const clearOfferRetry = () => { if (offerRetryTimer) clearInterval(offerRetryTimer); offerRetryTimer = null; };
   const clearConnectionTimer = () => { if (connectionTimer) clearTimeout(connectionTimer); connectionTimer = null; };
   const activeConversation = () => root.querySelector(".chat-thread-heading")?.dataset.conversationId || root.querySelector("[data-chat-send]")?.dataset.conversationId || "";
@@ -674,6 +677,7 @@ export function setupChatCalls(root, client, userId) {
     observer.disconnect();
     if (pc || localStream) endCall(false, "");
     if (channel) client.removeChannel(channel);
+    stopCallHold();
   }, { once: true });
   addButtons();
   handleNativeCallAction();

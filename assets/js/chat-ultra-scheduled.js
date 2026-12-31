@@ -1,3 +1,4 @@
+import { neonActivity } from "../../src/neon-activity.js";
 /* Authenticated scheduled Chat Ultra messages. A Cloudflare one-minute Cron
  * sends the row from Neon even if the device is closed; the UI never simulates
  * delivery locally. The server uses the request UUID as chat_message ID. */
@@ -71,7 +72,7 @@ export function setupUltraChatSchedules({client,getConversationId,notice,onChang
     if(!modal.open)modal.showModal();
     void load();
     clearInterval(interval);
-    interval=setInterval(()=>{if(!document.hidden)void load();},30000);
+    interval=setInterval(()=>{if(neonActivity.allowed())void load();},30000);
     body.focus({preventScroll:true});
   }
   modal.addEventListener("click",async event=>{

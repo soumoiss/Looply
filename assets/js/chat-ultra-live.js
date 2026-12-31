@@ -2,6 +2,7 @@
  * The model is the visible DOM. Neon Auth, messages, participants and uploads
  * remain the source of truth; no demo conversations are published.
  */
+import { neonActivity } from "../../src/neon-activity.js";
 import { mountAppPage } from "../../src/page-runtime.js?v=one-session-entry-20261031";
 import { loadChatData, loadChatOverview, chatMarkup, bindChatEvents, disposeChatRealtime, setupChatRealtime } from "../../src/chat.js?v=ultra-20261107-r1";
 import { setupChatPremium } from "../../src/chat-premium.js?v=ultra-20261107-r1";
@@ -906,15 +907,15 @@ await mountAppPage({page:"chat",render:async({root,client:sessionClient,user,pro
     planRefresh(500);
     void draftSync?.load().then(rows=>visual.applyRemoteDrafts(rows)).catch(()=>{});
   });
-  window.setInterval(()=>{if(!document.hidden)planRefresh(200);},30000);
+  window.setInterval(()=>{if(neonActivity.allowed())planRefresh(200);},75000);
   // Time-limited messages vanish when Neon stops authorizing their rows.
   // This timer only re-queries the server: it never deletes chat data locally
   // as an ersatz expiration or purges a fellow participant's message.
   const expirationRefresh=window.setInterval(()=>{
-    if(document.hidden)return;
+    if(!neonActivity.allowed())return;
     const id=visual.current();
     const messages=visual.conversations().find(c=>c.id===id)?.msgs||[];
-    if(id&&messages.some(m=>m.expiresAt))void refreshThread(id);
+    if(id&&messages.some(m=>m.expiresAt&&Date.parse(m.expiresAt)<=Date.now()))void refreshThread(id);
   },6500);
   window.addEventListener("pagehide",()=>window.clearInterval(expirationRefresh),{once:true});
 

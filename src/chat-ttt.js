@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 // Cloudflare notifies, but the Neon database authoritatively validates all
 // players, moves, completed games and historical scores.
 const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,
@@ -195,9 +196,13 @@ export function setupChatTtt({root,client,userId,selectedConversation,isGroup,op
       void refresh();
     });
     nextChannel.subscribe();
+    // Moves and invitations arrive through the realtime room; this is only the
+    // safety net, so it is quick during a match and slow otherwise.
+    let ticks=0;
     timer=setInterval(()=>{
-      if(!document.hidden&&id===conversationId)void refresh();
-    },1900);
+      if(!neonActivity.allowed()||id!==conversationId)return;
+      if(gameIsOpen()||++ticks%7===0)void refresh();
+    },3000);
     await refresh();
   }
   async function withAction(task,operation="jogada"){

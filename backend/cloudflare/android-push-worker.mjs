@@ -1,4 +1,5 @@
-// Looply FCM delivery worker. Cloudflare scheduled trigger: "*/1 * * * *"
+// Looply FCM delivery worker. Hourly safety net ("0 * * * *"); live alerts
+// use /chat-notify, /call-ring and /activity-drain.
 // Least-privilege Neon dispatcher role (queue reads + delivery claim/update).
 // Never ship NEON_PUSH_DATABASE_URL or Firebase service-account JSON to
 // an APK or public web bundle.
@@ -115,7 +116,7 @@ export async function dispatchScheduledLetters(env,{query=neonQuery}={}){
   const rows=await query(env,"SELECT processed,delivered,failed FROM public.v24_dispatch_scheduled_letters($1)",[50]);
   return rows[0]||{processed:0,delivered:0,failed:0};
 }
-/* Chat scheduled delivery uses the same already-configured one-minute Cron,
+/* Chat scheduled delivery uses the same already-configured Cron and drain,
  * private Neon connection, server-owned identity and insert notification trigger.
  * No chat content is logged, returned or exposed to Cloudflare logs. */
 export async function dispatchScheduledChat(env,{query=neonQuery}={}){
@@ -351,7 +352,7 @@ export async function dispatchImmediateCall(env,{
   return Response.json({accepted:result.sent,failed:result.failed},{headers:cors});
 }
 
-// Chat message push does not wait for the one-minute cron. JWT identity,
+// Chat message push does not wait for the hourly cron. JWT identity,
 // message age, sender and notification creation are all checked in Neon.
 export async function dispatchImmediateChat(env,{
   request,authFetch=fetch,deliver=deliverNotifications
@@ -392,8 +393,59 @@ export async function dispatchImmediateChat(env,{
   }
 }
 
+// Deliver everything already due. Each step is independent.
+export async function runPendingWork(env,{
+  letters=dispatchScheduledLetters,chat=dispatchScheduledChat,deliver=deliverNotifications
+}={}){
+  for(const [label,step] of [["scheduled letters",letters],["scheduled chat",chat],["scheduled FCM",deliver]]){
+    try { await step(env); }
+    catch(error) {
+      console.error("Looply "+label+" failed",String(error?.message||"unavailable").slice(0,120));
+    }
+  }
+}
+
+// Called by the app after a real action, while Neon is already awake.
+// Any valid Looply session may ask; nobody chooses recipients or content.
+const DRAIN_GAP_MS=10000;
+let lastDrainAt=0;
+export async function dispatchActivityDrain(env,{
+  request,ctx,authFetch=fetch,work=runPendingWork,now=Date.now
+}={}){
+  const cors={"access-control-allow-origin":CALL_ORIGIN,
+    "access-control-allow-methods":"POST,OPTIONS",
+    "access-control-allow-headers":"authorization,content-type",
+    "cache-control":"no-store","vary":"Origin"};
+  if(request.headers.get("origin")!==CALL_ORIGIN)
+    return Response.json({error:"forbidden_origin"},{status:403});
+  if(request.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
+  if(request.method!=="POST")
+    return Response.json({error:"method_not_allowed"},{status:405,headers:cors});
+  const bearer=request.headers.get("authorization")||"";
+  if(!/^Bearer [A-Za-z0-9_.-]{32,8192}$/.test(bearer))
+    return Response.json({error:"login_required"},{status:401,headers:cors});
+  if(now()-lastDrainAt<DRAIN_GAP_MS)
+    return Response.json({accepted:false,throttled:true},{headers:cors});
+  let profile;
+  try{
+    profile=await authFetch(PUSH_NEON_API+"/v3_self_profile?select=id&limit=1",{
+      cache:"no-store",headers:{authorization:bearer,accept:"application/json"},
+      signal:AbortSignal.timeout(4000)
+    });
+  }catch{return Response.json({error:"validation_unavailable"},{status:503,headers:cors});}
+  const rows=profile.ok?await profile.json().catch(()=>null):null;
+  if(!Array.isArray(rows)||!UUID.test(rows[0]?.id||""))
+    return Response.json({error:"not_authorized"},{status:403,headers:cors});
+  lastDrainAt=now();
+  const job=work(env);
+  if(ctx?.waitUntil)ctx.waitUntil(job);else await job;
+  return Response.json({accepted:true},{status:202,headers:cors});
+}
+
 export default {
-  async fetch(request,env){
+  async fetch(request,env,ctx){
+    if(new URL(request.url).pathname==="/activity-drain")
+      return dispatchActivityDrain(env,{request,ctx});
     if(new URL(request.url).pathname==="/chat-notify")
       return dispatchImmediateChat(env,{request});
     if(new URL(request.url).pathname==="/call-ring")
@@ -424,21 +476,6 @@ export default {
     return Response.json({error:"not_found"},{status:404});
   },
   async scheduled(_controller,env,ctx){
-    ctx.waitUntil((async()=>{
-      // Persist due letters BEFORE querying notification candidates.
-      // A failure here must not interrupt ordinary message/call notifications.
-      try { await dispatchScheduledLetters(env); }
-      catch(error) {
-        console.error("Looply scheduled letters failed",String(error?.message||"unavailable").slice(0,120));
-      }
-      try { await dispatchScheduledChat(env); }
-      catch(error) {
-        console.error("Looply scheduled chat failed",String(error?.message||"unavailable").slice(0,120));
-      }
-      try { await deliverNotifications(env); }
-      catch(error) {
-        console.error("Looply scheduled FCM failed",String(error?.message||"unavailable").slice(0,120));
-      }
-    })());
+    ctx.waitUntil(runPendingWork(env));
   }
 };

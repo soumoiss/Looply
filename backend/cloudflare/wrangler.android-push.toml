@@ -9,4 +9,6 @@ workers_dev = true
 FCM_PROJECT_ID = "looplyv3"
 
 [triggers]
-crons = ["*/1 * * * *"]
+# Neon sleeps after five idle minutes. A one-minute clock kept it awake 24/7
+# and spent the whole monthly allowance; /activity-drain handles live alerts.
+crons = ["0 * * * *"]

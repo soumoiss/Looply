@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import { icon } from "./icons.js";
 import { requestImmediateMessagePush } from "./chat-push-alert.js";
 import { premiumChatCardMarkup, parsePremiumChatBody } from "./chat-premium-cards.js";
@@ -170,7 +171,7 @@ export async function loadChatData(client, userId) {
           .in("id",batch).order("updated_at",{ascending:false}).limit(50),
         client.from("chat_messages")
           .select("conversation_id,body,created_at,sender_id,author:profiles!chat_messages_sender_id_fkey(username,display_name)")
-          .in("conversation_id",batch).order("created_at",{ascending:false}).limit(500)
+          .in("conversation_id",batch).order("created_at",{ascending:false}).limit(150)
       ]);
       if (conversationResult.error) throw conversationResult.error;
       if (latestResult.error) throw latestResult.error;
@@ -1243,9 +1244,9 @@ export function setupChatRealtime(client, userId, root) {
   if (existingId) activate(existingId);
   // A bounded refresh also catches incoming messages when no room is open yet.
   const timer = window.setInterval(() => {
-    if (document.visibilityState === "visible" && root.isConnected)
+    if (neonActivity.allowed() && root.isConnected)
       scheduleRefresh(root, client, userId);
-  }, 25000);
+  }, 120000);
   window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });
 }
 

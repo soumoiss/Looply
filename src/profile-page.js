@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import { icon } from './icons.js';
 import { saveNeonProfile } from './neon-avatar-profile.js';
 import { mountProfileAvatarEditor } from './avatar-crop-editor.js';
@@ -219,7 +220,7 @@ export async function mountProfilePage({root,client,user,profile:actor,isAdmin})
   const onSocial=event=>{const detail=event.detail;if(pendingFollows.size)return;if(detail.actorId===targetId||detail.targetId===targetId)void refreshStats().catch(()=>{});};
   window.addEventListener('looply:follow-updated',onSocial);
   if(bus)bus.onmessage=event=>{if(event.data?.type==='profile'){if(event.data.profileId===person.id){++statsRevision;person={...person,...event.data};drawCard();}}else onSocial({detail:event.data||{}});};
-  refreshTimer=setInterval(()=>{if(document.hidden||pendingFollows.size)return;void refreshStats().catch(()=>{});if($('[data-pr-connections]').open&&!listLoading)void loadPeople();},15000);
+  refreshTimer=setInterval(()=>{if(!neonActivity.allowed()||pendingFollows.size)return;void refreshStats().catch(()=>{});if($('[data-pr-connections]').open&&!listLoading)void loadPeople();},60000);
   window.addEventListener('pagehide',()=>{avatarEditor?.dispose();clearTimeout(searchTimer);clearInterval(refreshTimer);++generation;++listGeneration;window.removeEventListener('looply:follow-updated',onSocial);bus?.close();viewer.destroy();},{once:true});
   if(mine&&new URLSearchParams(location.search).get('foto')==='obrigatoria')$('[data-pr-open-edit]').click();
 }

@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 // Silent audit log of private-letter reads and unlocks, shown only in the ADM panel.
 // Nothing here creates notifications: rows are written by the database and are
 // readable only by the verified Peixinho administrator (RLS).
@@ -113,6 +114,6 @@ export function mountAdminLetterLog(root, client, mountPoint = null) {
 
   void load();
   // The log is quiet by design; a slow refresh keeps it current while the panel is open.
-  const timer = setInterval(() => { if (document.visibilityState === "visible" && offset <= PAGE_SIZE) void load(); }, 20000);
+  const timer = setInterval(() => { if (neonActivity.allowed() && offset <= PAGE_SIZE) void load(); }, 60000);
   return () => { stopped = true; clearInterval(timer); };
 }

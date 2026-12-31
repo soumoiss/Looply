@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import { applyGarticStroke } from "./gartic-paint.js";
 import { attachGarticViewport } from "./gartic-viewport.js";
 // Looply Gartic: server-authoritative word game scoped to an authenticated conversation.
@@ -685,11 +686,11 @@ export function setupChatGartic({root,client,userId,selectedConversation,openMod
     });
     let backgroundPolls=0,voicePolls=0;
     pollTimer=setInterval(()=>{
-      if(document.hidden)return;
+      if(!neonActivity.allowed())return;
       if(voiceJoined&&connected && ++voicePolls%2===0)
         void sendPacket({kind:"voice-join"});
       if(open&&screen!=="hub")void refresh();
-      else if(++backgroundPolls%4===0)void refresh();
+      else if(++backgroundPolls%8===0)void refresh();
     },2600);
     void refresh();
   }

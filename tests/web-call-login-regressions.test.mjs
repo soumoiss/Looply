@@ -19,7 +19,7 @@ test("two independent callers use the same authenticated Neon signaling transpor
     fallback:{
       connect:async(conversationId,onWire,report,period)=>{
         assert.equal(conversationId,room);
-        assert.equal(period,700);
+        assert.equal(period(),2500,"no call in progress: relaxed polling");
         const self={identity,onWire};
         subs.push(self);
         return {

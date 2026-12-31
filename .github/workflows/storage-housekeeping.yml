@@ -51,6 +51,6 @@ jobs:
             curl --retry 3 --fail-with-body --silent --show-error \
               -X POST -H "Authorization: Bearer $NEON_API_KEY" \
               -H "Content-Type: application/json" \
-              --data '{"type":"schedule","function_slug":"looplygc","name":"looply-storage-gc","function_path":"/","schedule":{"cron":"*/2 * * * *"},"enabled":true}' \
+              --data '{"type":"schedule","function_slug":"looplygc","name":"looply-storage-gc","function_path":"/","schedule":{"cron":"17 7 * * *"},"enabled":true}' \
               "$API" | jq -e '.trigger.enabled==true'
           fi

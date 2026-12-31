@@ -1,3 +1,5 @@
+import { neonActivity } from "./neon-activity.js";
+import { announceNeonWrite, tableNotifies } from "./push-drain.js";
 // REST bridge for the restored pages. Auth uses Neon JWTs; security is enforced
 // again by Postgres RLS on every request. This is not the Supabase SDK.
 const WRITABLE = Object.freeze({
@@ -160,10 +162,12 @@ export function createNeonRestQuery(table, {dataApiUrl,getAccessToken,fetchImpl=
         ...(isWrite&&state.mode!=="delete"?{"content-type":"application/json"}:{}),
         ...(preferences.length?{prefer:preferences.join(',')}:{})
       },...(isWrite&&state.mode!=="delete"?{body:JSON.stringify(state.payload)}:{})});
+      if(response.status===402)neonActivity.reportQuota();
       if(!response.ok){
         const body=await response.json().catch(()=>({}));
         return errorResult(typeof body?.message==="string"?body.message:"neon_data_api_request_failed",response.status,String(body?.code||""));
       }
+      if(["insert","upsert"].includes(state.mode)&&tableNotifies(table))announceNeonWrite();
       const contentRange=response.headers.get("content-range")||"";
       const count=state.count?(Number(contentRange.split("/")[1])||0):null;
       if(state.head||response.status===204)return {data:[],error:null,count};

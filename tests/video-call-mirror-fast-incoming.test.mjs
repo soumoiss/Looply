@@ -66,10 +66,10 @@ test("one Neon RPC delivers inbound calls across all memberships, without pollin
  assert.equal(h.received[0].payload.type,"offer");
  h.poller.stop();
 });
-test("browser-visible inbox targets subsecond 750ms polling and resumes immediately on focus",async()=>{
+test("browser-visible inbox polls every 2.5s and resumes immediately on focus",async()=>{
  const h=create({reply:()=>[]});
  h.poller.start();await drain();
- assert.equal(h.scheduled.at(-1).ms,750);
+ assert.equal(h.scheduled.at(-1).ms,2500);
  await h.poller.refresh();
  assert.equal(h.req.length,2);
  h.poller.stop();
@@ -77,7 +77,7 @@ test("browser-visible inbox targets subsecond 750ms polling and resumes immediat
 test("hidden tab reduces unnecessary database traffic and can restart on visibility",async()=>{
  const h=create({visibility:()=> "hidden", reply:()=>[]});
  h.poller.start();await drain();
- assert.equal(h.scheduled.at(-1).ms,2500);
+ assert.equal(h.scheduled.at(-1).ms,5000);
  h.poller.stop();
 });
 test("inbox rejects malformed and forged messages, only trusted database sender IDs are used",async()=>{
@@ -110,7 +110,7 @@ test("channel level Cloudflare failures do not create multiple global Neon polle
  assert.match(global,/disableFallback: true/);
  assert.match(bridge,/options\?\.config\?\.disableFallback !== true/);
  assert.match(bridge,/useFallback && conversationId/);
- assert.match(bridge,/roomKind === "call" \? 700/);
+ assert.match(bridge,/roomKind === "call" \? callPollDelay\(activity\)/);
  assert.match(bridge,/AbortSignal\.timeout\(useFallback \? 850 : 1400\)/);
 });
 test("Neon inbox SQL restricts results to direct conversations and authorized participants",async()=>{

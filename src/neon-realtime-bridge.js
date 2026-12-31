@@ -2,6 +2,9 @@
 // Replaces the former no-op Supabase channel compatibility adapter.
 // A Cloudflare Durable Object relays ephemeral call/game signals only after a
 // Neon-validated, one-time membership ticket. It never stores access tokens.
+import { neonActivity } from "./neon-activity.js";
+// Negotiation needs speed; an open conversation without a call does not.
+const callPollDelay = activity => () => activity.holding() ? 700 : 2500;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ROOM = /^looply-(call|game|chat)-([0-9a-f-]{36})$/i;
 const CALL_TYPES = new Set(["offer","answer","ice","hangup","decline","failed"]);
@@ -10,7 +13,7 @@ const allowedEndpoint = endpoint => {
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw Error("invalid_realtime_endpoint");
   return url.origin;
 };
-export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket, setTimeoutFn, clearTimeoutFn, fallback = null }) {
+export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket, setTimeoutFn, clearTimeoutFn, fallback = null, activity = neonActivity }) {
   const origin = allowedEndpoint(endpoint);
   const fetchImpl = fetcher || ((...args) => fetch(...args));
   const timeout = setTimeoutFn || setTimeout;
@@ -40,6 +43,14 @@ export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket
     let refreshTimer = null;
     let attempt = 0;
     let intentionalClose = false;
+    let stopResume = null;
+    // Each reconnection asks Neon to confirm membership, which every four
+    // minutes was enough to keep the database awake for a forgotten tab.
+    const reconnect = () => {
+      if (closed || ready) return;
+      if (activity.allowed()) { void start(); return; }
+      stopResume ||= activity.onResume(() => { stopResume?.(); stopResume = null; if (!closed && !ready) void start(); });
+    };
     const report = (state, error) => { try { callback?.(state,error); } catch (e) { console.warn("Looply channel callback failed",e); } };
     const deliver = (wire) => {
       if (!wire || !conversationId || typeof wire !== "object") return;
@@ -116,7 +127,7 @@ export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket
         ws = null; ready = null;
         if (closed || intentionalClose) return;
         report("CLOSED");
-        retryTimer = timeout(()=>{retryTimer=null; if (!closed) void start();},1300);
+        retryTimer = timeout(()=>{retryTimer=null; reconnect();},1300);
       });
       // Reauthorize conversation membership periodically, not only on page load.
       refreshTimer = timeout(()=>{
@@ -139,7 +150,7 @@ export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket
       if (roomKind === "call" && useFallback && options?.config?.preferNeon === true) {
         ready = fallback.connect(conversationId, deliver, error => {
           console.warn("Looply call signal polling interrupted", error?.message);
-        }, 700).then(backup => {
+        }, callPollDelay(activity)).then(backup => {
           if (closed) { backup.close(); return null; }
           ws = backup;
           report("SUBSCRIBED");
@@ -159,7 +170,7 @@ export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket
           try {
             const backup = await fallback.connect(conversationId, deliver, fallbackError=>{
               console.warn("Looply Neon fallback reconnecting", fallbackError?.message);
-            }, roomKind === "call" ? 700 : roomKind === "game" ? 1100 : 3200);
+            }, roomKind === "call" ? callPollDelay(activity) : roomKind === "game" ? 3000 : 5000);
             if (closed) { backup.close(); return null; }
             ws = backup;
             report("SUBSCRIBED");
@@ -231,6 +242,7 @@ export function createNeonRealtimeBridge({ endpoint, getSession, fetcher, Socket
         closed = true; intentionalClose = true;
         if (retryTimer) clear(retryTimer);
         if (refreshTimer) clear(refreshTimer);
+        stopResume?.(); stopResume = null;
         try {ws?.close(1000,"done");}catch{}
         ws=null; ready=null; channels.delete(instance);
         report("CLOSED");

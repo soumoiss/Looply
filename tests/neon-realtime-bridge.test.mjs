@@ -149,7 +149,8 @@ test("chat persistence announces only after Neon commits and refreshes the autho
  assert.match(src,/client\.channel\(\`looply-chat-\$\{conversationId\}\`\)/);
  assert.match(src,/event: "invalidate"/);
  assert.match(src,/await openConversation\(root, client, conversationId, userId\)/);
- assert.match(src,/25000/);
+ assert.match(src,/neonActivity\.allowed\(\) && root\.isConnected/);
+ assert.match(src,/120000/);
 });
 
 test("Cloudflare calls also mirror offers to Neon so the cross-page incoming-call inbox receives them", async () => {

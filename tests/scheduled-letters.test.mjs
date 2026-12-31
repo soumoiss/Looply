@@ -45,7 +45,11 @@ test("Sender-only history and notifications are not created before delivery",asy
   const code=await read("backend/cloudflare/android-push-worker.mjs");
   assert.match(sql,/CREATE POLICY scheduled_event_sender_select/);
   assert.match(sql,/INSERT INTO public\.community_letters[\s\S]*SELECT sender_id,recipient_id/);
-  assert.match(code,/await dispatchScheduledLetters\(env\);[\s\S]*await deliverNotifications\(env\);/);
+  const {runPendingWork}=await import("../backend/cloudflare/android-push-worker.mjs");
+  const order=[];
+  await runPendingWork({}, {letters:async()=>{order.push("letters");throw Error("x");},
+    chat:async()=>order.push("chat"),deliver:async()=>order.push("deliver")});
+  assert.deepEqual(order,["letters","chat","deliver"],"a failing step must not stop alerts");
   assert.doesNotMatch(code,/password_ciphertext.*notification/i);
 });
 

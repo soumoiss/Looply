@@ -55,7 +55,8 @@ test("schedule is immutable, permission scoped, idempotent and dispatched by dep
   assert.match(sql,/ENABLE ROW LEVEL SECURITY/);
   assert.match(sql,/GRANT EXECUTE ON FUNCTION public\.v39_dispatch_scheduled_chat\(integer\) TO looply_push_relay_limited/);
   assert.match(worker,/export async function dispatchScheduledChat/);
-  assert.match(worker,/await dispatchScheduledChat\(env\)/);
+  assert.match(worker,/chat=dispatchScheduledChat/);
+  assert.match(worker,/ctx\.waitUntil\(runPendingWork\(env\)\)/);
   assert.match(cli,/v39_schedule_chat_message/);
   assert.match(ui,/datetime-local/);
   assert.match(ui,/v39_cancel_chat_schedule/);

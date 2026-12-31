@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 /* Authenticated Chat Ultra activity center.
  * Reads only the current user's RLS-scoped Neon notifications.
  * No local phantom notifications, automated mock calls, or fake read counts.
@@ -72,7 +73,7 @@ export function setupUltraActivities({client,userId,visual,onOpen,win=globalThis
       visual.notice?.("Não foi possível carregar atividades agora.");
     }finally{loading=false;}
   }
-  const timer=win.setInterval(()=>void refreshBadge(),12000);
+  const timer=win.setInterval(()=>{if(neonActivity.allowed())void refreshBadge();},45000);
   void refreshBadge();
   return {open,refreshBadge,dispose(){disposed=true;win.clearInterval(timer);}};
 }

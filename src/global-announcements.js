@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[character]);
@@ -190,7 +191,7 @@ export async function mountGlobalAnnouncements({ client, user, profileId }) {
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "global_announcements" }, ({ new: announcement }) => { void enqueue(announcement); })
     .subscribe();
   await refreshAnnouncements();
-  const timer = window.setInterval(onResume, REFRESH_MS);
+  const timer = window.setInterval(() => { if (neonActivity.allowed()) onResume(); }, REFRESH_MS);
   window.addEventListener("focus", onResume);
   document.addEventListener("visibilitychange", onResume);
 

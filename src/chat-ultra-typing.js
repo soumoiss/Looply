@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 // Authorized, ephemeral Chat Ultra typing state.
 // Presence is server-confirmed and expires after nine seconds; it is never a
 // message, notification or localStorage record. All RPCs derive the actor from JWT.
@@ -8,7 +9,8 @@ export function setupUltraTyping({
   onUpdate,
   doc=globalThis.document,
   win=globalThis.window,
-  pollMs=2700,
+  pollMs=4000,
+  activity=neonActivity,
   announceMs=2800
 }={}){
   if(!client?.rpc||!input||!doc||!win||typeof getConversationId!=="function")
@@ -91,7 +93,7 @@ export function setupUltraTyping({
   input.addEventListener("input",inputChange);
   input.addEventListener("blur",blur);
   doc.addEventListener("visibilitychange",visible);
-  const timer=win.setInterval(()=>{void poll();if(typingId&&input.value.trim()&&!pendingInput)announce();},pollMs);
+  const timer=win.setInterval(()=>{if(activity.allowed())void poll();if(typingId&&input.value.trim()&&!pendingInput)announce();},pollMs);
   void poll();
   return {
     stop,

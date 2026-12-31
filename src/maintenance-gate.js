@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import { NEON_DATA_API_URL, activeSession, looplyClient } from "./neon-production-client.js";
 import { evaluateMaintenanceAccess } from "./maintenance-decision.js";
 
@@ -159,7 +160,7 @@ export function startMaintenanceGate() {
     const allowed = await check();
     if (!pollStarted) {
       pollStarted = true;
-      window.setInterval(() => { if (document.visibilityState !== "hidden") void check(); }, CHECK_EVERY_MS);
+      window.setInterval(() => { if (neonActivity.allowed()) void check(); }, CHECK_EVERY_MS);
     }
     if (!listenerAttached) {
       listenerAttached = true;

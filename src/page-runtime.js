@@ -15,6 +15,8 @@ import { mountLiveNotificationToasts } from "./live-notification-toast.js";
 import { bindAdminModeSync } from "./admin-mode.js";
 import { verifiedPeixinhoAdmin } from "./maintenance-gate.js";
 import { startChatPresenceHeartbeat } from "./chat-presence.js";
+import { startPushDrain } from "./push-drain.js";
+import { neonActivity } from "./neon-activity.js";
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -335,12 +337,19 @@ export async function mountAppPage({ page, adminOnly = false, render }) {
   // The Neon signaling bridge intentionally does not support postgres_changes.
   // Keep the notification list and badge fresh without relying on a no-op feed.
   // Suppress background polling and trigger a refresh on tab resume.
+  let lastBadgePollAt = 0;
   const pollNotifications = () => {
     if (document.visibilityState === "hidden") return;
+    if (Date.now() - lastBadgePollAt < 1500) return;
+    lastBadgePollAt = Date.now();
     void refreshUnreadBadge(header, supabase);
     if (page === "notifications") notificationBus.emit({ type: "notification-changed", source: "neon-poll" });
   };
-  const notificationPollTimer = window.setInterval(pollNotifications, 6000);
+  const notificationPollTimer = window.setInterval(() => { if (neonActivity.allowed()) pollNotifications(); }, 45000);
+  const stopBadgeUpdates = notificationBus.subscribeDebounced(({ sources }) => {
+    if (sources.includes("app") || sources.includes("chat")) void refreshUnreadBadge(header, supabase);
+  }, 200);
+  const stopPushDrain = startPushDrain(supabase);
   window.addEventListener("focus", pollNotifications);
   document.addEventListener("visibilitychange", pollNotifications);
 
@@ -387,6 +396,8 @@ export async function mountAppPage({ page, adminOnly = false, render }) {
     avatarBus?.close();
     clearTimeout(badgeTimer);
     window.clearInterval(notificationPollTimer);
+    stopBadgeUpdates();
+    stopPushDrain();
     window.removeEventListener("focus", pollNotifications);
     document.removeEventListener("visibilitychange", pollNotifications);
     authListener.subscription.unsubscribe();

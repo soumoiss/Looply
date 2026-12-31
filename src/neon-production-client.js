@@ -1,3 +1,4 @@
+import { announceNeonWrite, rpcNotifies } from "./push-drain.js";
 import { createNeonRestQuery } from "./neon-rest-bridge.js?v=chat-ultra-20261108-r1";
 import { accounts, emailOf } from "./neon-login-identity.js";
 export { accounts, emailOf };
@@ -643,6 +644,12 @@ const realtimeBridge=createNeonRealtimeBridge({
   getSession:activeSession,
   fallback:createNeonSignalFallback({dataApiUrl:config.data,getSession:activeSession,delay:3200})
 });
+const looplyRpc = async (name, args) => name === "v10_set_group_cover" ? setGroupCoverRpc(args) : storyEngagementRpcNames.has(name) ? storyEngagementRpc(name,args) : galleryRpcNames.has(name) ? galleryRpc(name,args) : protectedArchiveRpcNames.has(name) ? galleryRpc(name,args) : publicationRpcNames.has(name) ? ownerPublicationRpc(name,args) : scheduledLetterRpcNames.has(name) ? scheduledLetterRpc(name,args) : tttRpcNames.has(name) ? tttRpc(name,args) : garticRpcNames.has(name) ? garticRpc(name,args) : premiumPostRpcNames.has(name) ? premiumPostRpc(name,args) : name === "v3_self_is_admin" ? adminRpc(name, args) : name === "create_selected_post" ? selectedPostRpc(name,args) : name === "mark_conversation_read" || name === "mark_conversations_delivered" ? chatReadReceiptRpc(name,args) : cleanupPendingGalleryMedia(name, args);
+// Pending alerts are delivered right after a confirmed action.
+const announceConfirmed = (name, result) => {
+  if (result && !result.error && rpcNotifies(name)) announceNeonWrite();
+  return result;
+};
 export const looplyClient = Object.freeze({
   dataApiUrl: config.data,
   // Only authenticated conversation-scoped signaling is available. This does
@@ -663,8 +670,8 @@ export const looplyClient = Object.freeze({
     onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
   }),
   from: table => createReadQuery(table),
-  rpc: async (name, args) => name === "v10_set_group_cover" ? setGroupCoverRpc(args) : storyEngagementRpcNames.has(name) ? storyEngagementRpc(name,args) : galleryRpcNames.has(name) ? galleryRpc(name,args) : protectedArchiveRpcNames.has(name) ? galleryRpc(name,args) : publicationRpcNames.has(name) ? ownerPublicationRpc(name,args) : scheduledLetterRpcNames.has(name) ? scheduledLetterRpc(name,args) : tttRpcNames.has(name) ? tttRpc(name,args) : garticRpcNames.has(name) ? garticRpc(name,args) : premiumPostRpcNames.has(name) ? premiumPostRpc(name,args) : name === "v3_self_is_admin" ? adminRpc(name, args) : name === "create_selected_post" ? selectedPostRpc(name,args) : name === "mark_conversation_read" || name === "mark_conversations_delivered" ? chatReadReceiptRpc(name,args) : cleanupPendingGalleryMedia(name, args),
-  functions: Object.freeze({ invoke: (name,options) => name === "looply-admin" ? adminFunctionInvoke(options) : chatFunctionInvoke(name,options) }),
+  rpc: async (name, args) => announceConfirmed(name, await looplyRpc(name, args)),
+  functions: Object.freeze({ invoke: async (name,options) => announceConfirmed(options?.body?.action, await (name === "looply-admin" ? adminFunctionInvoke(options) : chatFunctionInvoke(name,options))) }),
   storage: Object.freeze({ from: storageBucket }),
   channel: realtimeBridge.channel,
   removeChannel: realtimeBridge.removeChannel,

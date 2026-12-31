@@ -1,3 +1,4 @@
+import { neonActivity } from "./neon-activity.js";
 import {notificationBus} from "./notification-bus.js?v=notification-bus-20261022";
 
 const verifiedUuid=/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i;
@@ -66,6 +67,8 @@ export function mountLiveNotificationToasts(client,userId){
     const id=source+":"+item.id;
     if(seen.has(id))return;
     seen.add(id);
+    // Refresh the badge and the conversation list only when something is new.
+    if(!item.read_at)notificationBus.emit({type:"notification-changed",source});
     if(seen.size>1000)seen.clear();
     if(item.read_at)return;
     const name=item.actor?.display_name||item.actor?.username||"Looply";
@@ -160,12 +163,13 @@ export function mountLiveNotificationToasts(client,userId){
     }finally{busy=false;}
   }
   const stopListening=notificationBus.subscribeDebounced(()=>{void poll();},100);
-  const timer=setInterval(()=>{void poll();},5500);
+  const timer=setInterval(()=>{if(neonActivity.allowed())void poll();},12000);
+  const stopResume=neonActivity.onResume(()=>{void poll();});
   const onVisible=()=>{if(document.visibilityState==="visible")void poll();};
   document.addEventListener("visibilitychange",onVisible);
   void poll();
   return ()=>{
-    stopped=true;clearInterval(timer);stopListening();
+    stopped=true;clearInterval(timer);stopResume();stopListening();
     document.removeEventListener("visibilitychange",onVisible);
     for(const handle of timers)clearTimeout(handle);
     timers.clear();stack.remove();
