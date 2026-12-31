@@ -1,0 +1,24 @@
+// Vídeos de fora: YouTube, Instagram e TikTok, tocados aqui dentro.
+const ORDEM = { youtube: "YouTube", instagram: "Instagram", tiktok: "TikTok" }, cache = new Map();
+export function externo(u) {
+  if (!u) return null; if (cache.has(u)) return cache.get(u); let r = null;
+  try {
+    let x = new URL(/^https?:/i.test(u.trim()) ? u.trim() : "https://" + u.trim()); if (x.hostname === "l.instagram.com") x = new URL(x.searchParams.get("u")); const d = x.hostname.toLowerCase().replace(/^(www|m|music)\./, ""), p = x.pathname.split("/").filter(Boolean);
+    if (d === "youtu.be" || d === "youtube.com" || d === "youtube-nocookie.com") { const id = d === "youtu.be" ? p[0] : p[0] === "watch" ? x.searchParams.get("v") : ["shorts", "embed", "live"].includes(p[0]) ? p[1] : ""; if (/^[\w-]{11}$/.test(id || "")) r = { de: "youtube", id, alto: p[0] === "shorts", url: p[0] === "shorts" ? "https://www.youtube.com/shorts/" + id : "https://www.youtube.com/watch?v=" + id }; }
+    if (d === "instagram.com") { const i = p.findIndex(k => ["p", "reel", "reels", "tv"].includes(k)); if (i >= 0 && /^[\w-]{5,40}$/.test(p[i + 1] || "")) { const t = p[i] === "p" ? "p" : "reel"; r = { de: "instagram", id: p[i + 1], t, alto: true, url: `https://www.instagram.com/${t}/${p[i + 1]}/` }; } }
+    if (d === "tiktok.com" || d === "vm.tiktok.com" || d === "vt.tiktok.com") { const i = p.indexOf("video"), id = i >= 0 ? p[i + 1] : ""; if (/^\d{8,25}$/.test(id || "")) r = { de: "tiktok", id, alto: true, url: `https://www.tiktok.com/${p[i - 1]?.startsWith("@") ? p[i - 1] : "@looply"}/video/${id}` }; else if (d !== "tiktok.com" && p[0] || p[0] === "t" && p[1]) r = { de: "tiktok", id: "", alto: true, url: x.href.split("?")[0] }; }
+  } catch {}
+  if (r) { r.nome = ORDEM[r.de]; r.r = r.de === "instagram" ? .62 : r.alto ? .5625 : 1.7778; r.capa = r.de === "youtube" ? `https://i.ytimg.com/vi/${r.id}/hqdefault.jpg` : ""; r.m = r.de === "tiktok" ? "fora|" + r.url : ""; } cache.set(u, r); return r;
+}
+// acha um endereço conhecido no meio de um texto
+export const achar = t => { for (const m of String(t || "").matchAll(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|instagram\.com|tiktok\.com)\/[^\s<>"']+/gi)) { const u = m[0].replace(/[),.;!?]+$/, ""), x = externo(u); if (x) return { x, texto: (t.slice(0, m.index) + t.slice(m.index + m[0].length)).replace(/[ \t]+/g, " ").trim() }; } return null; };
+// o TikTok informa capa e número do vídeo num endereço público
+const oe = new Map(); const tiktok = url => { if (!oe.has(url)) oe.set(url, fetch("https://www.tiktok.com/oembed?url=" + encodeURIComponent(url), { credentials: "omit" }).then(r => r.ok ? r.json() : Promise.reject(Error("tiktok"))).then(j => ({ capa: j.thumbnail_url || "", id: j.embed_product_id || /data-video-id=["'](\d{8,25})/.exec(j.html || "")?.[1] || "", autor: j.author_name || "", titulo: j.title || "" })).catch(e => { oe.delete(url); throw e; })); return oe.get(url); };
+export const capaFora = async url => (await tiktok(url)).capa;
+export async function tocador(x, { auto = true, mudo = false } = {}) {
+  let id = x.id; if (x.de === "tiktok" && !id) id = x.id = (await tiktok(x.url)).id;
+  const src = x.de === "youtube" ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=${auto ? 1 : 0}&mute=${mudo ? 1 : 0}&playsinline=1&loop=1&playlist=${id}&rel=0&enablejsapi=1${typeof location !== "undefined" ? "&origin=" + encodeURIComponent(location.origin) : ""}` : x.de === "instagram" ? `https://www.instagram.com/${x.t}/${id}/embed/` : `https://www.tiktok.com/player/v1/${id}?autoplay=${auto ? 1 : 0}&muted=${mudo ? 1 : 0}&loop=1&rel=0&description=0&music_info=0&native_context_menu=0`;
+  const f = document.createElement("iframe"); f.src = src; f.title = "Vídeo do " + x.nome; f.allow = "autoplay;encrypted-media;fullscreen;picture-in-picture"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin"; f.className = "fr-" + x.de; return f;
+}
+// tocar, pausar e som sem depender dos botões do site de fora
+export function comando(f, o) { if (!f?.contentWindow) return; if (f.classList.contains("fr-youtube")) f.contentWindow.postMessage(JSON.stringify({ event: "command", func: { toca: "playVideo", pausa: "pauseVideo", som: "unMute", mudo: "mute" }[o], args: [] }), "https://www.youtube-nocookie.com"); if (f.classList.contains("fr-tiktok")) f.contentWindow.postMessage({ "x-tiktok-player": true, type: { toca: "play", pausa: "pause", som: "unMute", mudo: "mute" }[o], value: null }, "https://www.tiktok.com"); }

@@ -1,5 +1,6 @@
 // Zero-dependency S3 client. Neon Functions inject the storage credentials.
 const allowedOrigin = "https://soumoiss.github.io";
+const BUCKETS = ["looply-avatars", "looply-stickers", "looply-gallery", "looply-media", "looply-chat", "looply-letters", "looply-announcements", "looply-secret-messages"];
 const encoder = new TextEncoder();
 const maxBytes = bucket => bucket === "looply-media" ? 200 * 1024 * 1024 : bucket === "looply-announcements" ? 20 * 1024 * 1024 : bucket === "looply-secret-messages" ? 10 * 1024 * 1024 : bucket === "looply-stickers"
   ? 1024 * 1024
@@ -15,32 +16,37 @@ async function hmac(key, value) { const material = typeof key === "string" ? enc
 function awsTimestamp(now = new Date()) { const compact = now.toISOString().replace(/[:-]|\.\d{3}/g, ""); return { amzDate: compact, dateStamp: compact.slice(0, 8) }; }
 function objectUri(bucket, path) { const endpointPath = new URL(process.env.AWS_ENDPOINT_URL_S3).pathname.replace(/\/$/, ""); return `${endpointPath}/${rfc3986(bucket)}/${path.split("/").map(rfc3986).join("/")}`; }
 async function signingKey(dateStamp) { const region = process.env.AWS_REGION; return hmac(await hmac(await hmac(await hmac(`AWS4${process.env.AWS_SECRET_ACCESS_KEY}`, dateStamp), region), "s3"), "aws4_request"); }
-async function signedRequest({ method, bucket, path, bytes = new Uint8Array(), mime = "", presignSeconds = 0 }) {
-  const endpoint = new URL(process.env.AWS_ENDPOINT_URL_S3), canonicalUri = objectUri(bucket, path), { amzDate, dateStamp } = awsTimestamp();
+const porBytes = ([left], [right]) => left < right ? -1 : left > right ? 1 : 0;
+async function signedRequest({ method, bucket, path, bytes = new Uint8Array(), mime = "", presignSeconds = 0, at = undefined, extra = {} }) {
+  const endpoint = new URL(process.env.AWS_ENDPOINT_URL_S3), canonicalUri = objectUri(bucket, path), { amzDate, dateStamp } = awsTimestamp(at);
   const scope = `${dateStamp}/${process.env.AWS_REGION}/s3/aws4_request`, payloadHash = presignSeconds ? "UNSIGNED-PAYLOAD" : await sha256(bytes), query = new URLSearchParams();
-  if (presignSeconds) { query.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256"); query.set("X-Amz-Credential", `${process.env.AWS_ACCESS_KEY_ID}/${scope}`); query.set("X-Amz-Date", amzDate); query.set("X-Amz-Expires", String(presignSeconds)); query.set("X-Amz-SignedHeaders", "host"); }
+  if (presignSeconds) { query.set("X-Amz-Algorithm", "AWS4-HMAC-SHA256"); query.set("X-Amz-Credential", `${process.env.AWS_ACCESS_KEY_ID}/${scope}`); query.set("X-Amz-Date", amzDate); query.set("X-Amz-Expires", String(presignSeconds)); query.set("X-Amz-SignedHeaders", "host"); for (const [key, value] of Object.entries(extra)) query.set(key, value); }
   const headers = { host: endpoint.host };
   if (!presignSeconds) { headers["x-amz-content-sha256"] = payloadHash; headers["x-amz-date"] = amzDate; if (mime) headers["content-type"] = mime; }
-  const signedHeaders = Object.keys(headers).sort(), canonicalHeaders = signedHeaders.map(name => `${name}:${headers[name].trim()}\n`).join(""), canonicalQuery = [...query.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => `${rfc3986(key)}=${rfc3986(value)}`).join("&");
+  const signedHeaders = Object.keys(headers).sort(), canonicalHeaders = signedHeaders.map(name => `${name}:${headers[name].trim()}\n`).join(""), canonicalQuery = [...query.entries()].sort(porBytes).map(([key, value]) => `${rfc3986(key)}=${rfc3986(value)}`).join("&");
   const canonicalRequest = `${method}\n${canonicalUri}\n${canonicalQuery}\n${canonicalHeaders}\n${signedHeaders.join(";")}\n${payloadHash}`;
   const signature = hex(await hmac(await signingKey(dateStamp), `AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${await sha256(canonicalRequest)}`));
   if (presignSeconds) query.set("X-Amz-Signature", signature); else headers.authorization = `AWS4-HMAC-SHA256 Credential=${process.env.AWS_ACCESS_KEY_ID}/${scope}, SignedHeaders=${signedHeaders.join(";")}, Signature=${signature}`;
   const canonicalUrl = `${endpoint.origin}${canonicalUri}`;
-  return { url: presignSeconds ? `${canonicalUrl}?${[...query.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => `${rfc3986(key)}=${rfc3986(value)}`).join("&")}` : canonicalUrl, headers };
+  return { url: presignSeconds ? `${canonicalUrl}?${[...query.entries()].sort(porBytes).map(([key, value]) => `${rfc3986(key)}=${rfc3986(value)}`).join("&")}` : canonicalUrl, headers };
 }
 function safeObjectPath(value) { const path = String(value || ""); return path.length <= 512 && !path.startsWith("/") && !path.includes("..") && !/[\\\u0000-\u001f\u007f]/.test(path) && path.split("/").every(part => part && encodeURIComponent(decodeURIComponent(part)) === part); }
 const uuidFragment = "[0-9a-f-]{36}";
-const mediaMime = /^(image\/(jpeg|png|webp)|video\/(mp4|webm))$/;
-const chatMime = /^(image\/(jpeg|png|webp)|video\/(mp4|webm)|audio\/(mp4|mpeg|ogg|webm)|application\/(pdf|msword|rtf|vnd[.]openxmlformats-officedocument[.]wordprocessingml[.]document)|text\/(plain|csv))$/;
+const mediaMime = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime))$/;
+// Why Now guarda a foto ou o vídeo, a camada desenhada, a música, os itens e a cena editável.
+const storyMime = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mp4|mpeg|ogg|webm|wav|aac)|application\/json)$/;
+const letterMime = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime)|audio\/(mp4|mpeg|ogg|webm|wav|aac)|application\/(pdf|msword|rtf|zip|vnd[.][a-z0-9.+-]+)|text\/(plain|csv))$/;
+// Conversas aceitam qualquer documento, menos os que um navegador executaria como página.
+const chatMime = { test: mime => /^[a-z]+\/[a-z0-9.+-]{1,100}$/.test(mime) && !/^(text\/(html|xml|javascript)|application\/(xhtml\+xml|xml|javascript|x-javascript)|image\/svg\+xml)$/.test(mime) };
 const galleryMime = /^(image\/(jpeg|png|gif|webp|avif|heic|heif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|aac|ogg|wav|webm|opus))$/;
 function inspectObject(bucket, path) {
   const gallery = /^gallery\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.]([a-z0-9]{1,20})$/i.exec(path);
   const avatar = /^avatars\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp)$/i.exec(path);
-  const media = /^(posts|stories)\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp|mp4|webm)$/i.exec(path);
-  const comment = /^comments\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp|mp4|webm)$/i.exec(path);
-  const chat = /^conversations\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp|mp4|webm|mp3|ogg|pdf|txt|csv|doc|docx|rtf)$/i.exec(path);
-  const wallpaper = /^chat-wallpapers\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.]webp$/i.exec(path);
-  const sticker = /^stickers\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.]webp$/i.exec(path);
+  const media = /^(posts|stories)\/([0-9a-f-]{36})\/((?:cena|musica|sobre|item)-)?([0-9a-f-]{36})[.](jpg|jpeg|png|webp|gif|mp4|webm|mov|m4a|mp3|ogg|wav|json)$/i.exec(path);
+  const comment = /^comments\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/(?:fig-)?([0-9a-f-]{36})[.](jpg|jpeg|png|webp|gif|mp4|webm|mov)$/i.exec(path);
+  const chat = /^conversations\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.]([a-z0-9]{1,10})$/i.exec(path);
+  const wallpaper = /^chat-wallpapers\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](?:webp|jpg)$/i.exec(path);
+  const sticker = /^stickers\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](?:webp|png|gif)$/i.exec(path);
   const letter = /^([0-9a-f-]{36})\/([0-9a-f-]{36})-([A-Za-z0-9._-]{1,120})$/.exec(path);
   const announcement = /^announcements\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp|gif|mp4|webm)$/i.exec(path);
   const secret = /^secret-messages\/([0-9a-f-]{36})\/([0-9a-f-]{36})[.](jpg|jpeg|png|webp|gif)$/i.exec(path);
@@ -48,7 +54,7 @@ function inspectObject(bucket, path) {
   if (bucket === "looply-avatars" && avatar) return { type:"avatar", owner:avatar[1] };
   if (bucket === "looply-stickers" && sticker) return { type:"sticker", owner:sticker[1] };
   if (bucket === "looply-gallery" && gallery) return { type:"gallery",owner:gallery[1] };
-  if (bucket === "looply-media" && media) return { type:media[1],record:media[2] };
+  if (bucket === "looply-media" && media && (media[1] === "stories" || !media[3])) return { type:media[1],record:media[2] };
   if (bucket === "looply-media" && comment) return { type:"comments",record:comment[2],post:comment[1] };
   if (bucket === "looply-chat" && chat) return { type:"chat",conversation:chat[1],record:chat[2] };
   if (bucket === "looply-chat" && wallpaper) return { type:"wallpaper",owner:wallpaper[1],conversation:wallpaper[2] };
@@ -63,14 +69,15 @@ function allowedFile(bucket,path,mime,size,profileId) {
   if (!object || size<=0 || size>maxBytes(bucket)) return false;
   if (object.owner && object.owner!==profileId) return false;
   if (object.type==="avatar") return ["image/jpeg","image/png","image/webp"].includes(mime);
-  if (object.type==="wallpaper") return mime==="image/webp" && size<=3*1024*1024;
-  if (object.type==="sticker") return mime==="image/webp";
+  if (object.type==="wallpaper") return /^image\/(webp|jpeg)$/.test(mime) && size<=3*1024*1024;
+  if (object.type==="sticker") return /^image\/(webp|png|gif)$/.test(mime);
   if (object.type==="announcement") return /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm))$/.test(mime);
   if (object.type==="secret") return /^image\/(jpeg|png|webp|gif)$/.test(mime);
   if (object.type==="archive") return size<=200*1024*1024 &&
     /^(image\/(jpeg|png|webp|heic)|video\/(mp4|webm)|audio\/mpeg)$/.test(mime);
   if (object.type==="gallery") return galleryMime.test(mime);
-  if (object.type==="letter") return chatMime.test(mime);
+  if (object.type==="letter") return letterMime.test(mime);
+  if (object.type==="stories") return storyMime.test(mime);
   if (object.type==="chat") return chatMime.test(mime);
   return mediaMime.test(mime);
 }
@@ -87,7 +94,7 @@ async function rowsFor(token,table,params) {
   const rows=await reply.json().catch(()=>[]);
   return Array.isArray(rows)?rows:[];
 }
-async function canUploadObject(token,profileId,bucket,path) {
+async function canUploadObject(token,profileId,bucket,path,novo=false) {
   const object=inspectObject(bucket,path);
   if(!object)return false;
   if(object.type==="wallpaper")return object.owner===profileId &&
@@ -102,7 +109,16 @@ async function canUploadObject(token,profileId,bucket,path) {
     letter:["community_letters",{id:"eq."+object.record,sender_id:"eq."+profileId}]
   };
   const query=mapping[object.type];
-  return Boolean(query && (await rowsFor(token,query[0],query[1])).length);
+  if (query && (await rowsFor(token,query[0],query[1])).length) return true;
+  return novo && ["letter","chat"].includes(object.type) && await freeSlot(token,profileId,object,bucket,path);
+}
+// Anexo de uma carta ou mensagem que vai ser criada em seguida, já completa: ela ainda não existe e o arquivo também não.
+// Na conversa, só quem participa envia. O arquivo só passa a ser visto quando a carta ou a mensagem o cita.
+async function freeSlot(token,profileId,object,bucket,path) {
+  if (object.type==="chat" && !(await rowsFor(token,"conversation_participants",{conversation_id:"eq."+object.conversation,user_id:"eq."+profileId})).length) return false;
+  if ((await rowsFor(token,object.type==="chat"?"chat_messages":"community_letters",{id:"eq."+object.record})).length) return false;
+  const signed=await signedRequest({method:"HEAD",bucket,path}), reply=await fetch(signed.url,{method:"HEAD",headers:signed.headers,cache:"no-store"});
+  return !reply.ok && reply.status < 500;
 }
 // The database validates ADM membership and an exact registered gallery path.
 async function isAuthenticatedAdmin(token) {
@@ -145,7 +161,9 @@ async function canSignObject(token,profileId,bucket,path) {
     const reply=await fetch(process.env.NEON_DATA_API_URL+"/"+table+"?"+qs,{
       headers:{authorization:token,accept:"application/json"},cache:"no-store"
     });
-    return reply.ok && (await reply.json().catch(()=>[])).length>0;
+    if (reply.ok && (await reply.json().catch(()=>[])).length>0) return true;
+    // quem agendou vê os próprios anexos antes da entrega
+    return (await rowsFor(token,"scheduled_letters",{attachments:"cs."+JSON.stringify([{path}]),sender_id:"eq."+profileId})).length>0;
   }
   const params=object.type==="archive"?{storage_path:"eq."+path}:
     object.type==="announcement" || object.type==="secret"?{media_url:"eq."+path}:
@@ -154,6 +172,33 @@ async function canSignObject(token,profileId,bucket,path) {
     object.type==="gallery"?{storage_path:"eq."+path,publication_state:"eq.published"}:
     {storage_path:"eq."+path};
   return (await rowsFor(token,table,params)).length>0;
+}
+
+// Verifica de uma vez quais arquivos esta pessoa pode ver; cada consulta usa as regras de acesso dela no banco.
+const TABELA = {avatar:["profiles","avatar_path"],sticker:["sticker_catalog","storage_path"],gallery:["community_gallery_media","storage_path"],posts:["post_media","storage_path"],
+  stories:["story_media","storage_path"],comments:["comment_media","storage_path"],chat:["chat_media","storage_path"],announcement:["global_announcements","media_url"],secret:["secret_messages","media_url"],archive:["archive_media","storage_path"]};
+async function visibleObjects(token,profileId,items) {
+  const ok = new Set(), grupos = new Map(), soltos = [];
+  for (const [bucket,path] of items) { const object = inspectObject(bucket,path); if (!object) continue; if (!TABELA[object.type]) { soltos.push([bucket,path]); continue; } const k = object.type; if (!grupos.has(k)) grupos.set(k,[]); grupos.get(k).push([bucket,path]); }
+  const tarefas = [];
+  for (const [type,l] of grupos) for (let i = 0; i < l.length; i += 25) {
+    const parte = l.slice(i,i+25), [tabela,coluna] = TABELA[type];
+    tarefas.push((async () => {
+      const qs = new URLSearchParams({select:coluna,limit:"200"}); qs.set(coluna,"in.("+parte.map(([,p]) => '"'+p.replace(/["\\]/g,"")+'"').join(",")+")"); if (type==="gallery") qs.set("or","(publication_state.eq.published,owner_id.eq."+profileId+")");
+      const r = await fetch(process.env.NEON_DATA_API_URL+"/"+tabela+"?"+qs,{headers:{authorization:token,accept:"application/json"},cache:"no-store"});
+      const vistos = new Set((r.ok ? await r.json().catch(() => []) : []).map(x => x[coluna])); for (const [b,p] of parte) if (vistos.has(p)) ok.add(b+"|"+p); else soltos.push([b,p]);
+    })());
+  }
+  await Promise.all(tarefas);
+  // cartas, papel de parede e o que só a administração vê seguem a verificação individual
+  await Promise.all(soltos.slice(0,40).map(async ([b,p]) => { const tipo = inspectObject(b,p).type; if (!TABELA[tipo] && await canSignObject(token,profileId,b,p) || tipo!=="wallpaper" && await canAdminSignObject(token,b,p)) ok.add(b+"|"+p); }));
+  return ok;
+}
+// O mesmo endereço vale por horas: o navegador guarda a foto e não baixa de novo.
+const JANELA = 6*3600, VALE = 24*3600;
+async function signedForHours(bucket,path) {
+  const inicio = Math.floor(Date.now()/1000/JANELA)*JANELA, assinado = await signedRequest({method:"GET",bucket,path,presignSeconds:VALE,at:new Date(inicio*1000)});
+  return {url:assinado.url,expiresAt:(inicio+VALE)*1000};
 }
 
 // Playlist metadata is fetched server-side; the browser never calls a Supabase
@@ -297,8 +342,15 @@ export default { async fetch(request) {
   const profileId = await identity(request); if (!profileId) return json({ error: "unauthorized" }, 401, headers);
   if (new URL(request.url).pathname.endsWith("/youtube/playlist") && request.method === "GET") return youtubePlaylist(request,headers);
   if (new URL(request.url).pathname.endsWith("/spotify/search") && request.method === "GET") return spotifySearch(request,headers);
+  if (new URL(request.url).pathname.endsWith("/storage/sign-many") && request.method === "POST") {
+    const body = await request.json().catch(() => null), items = Array.isArray(body?.items) ? body.items.slice(0,60).map(x => [String(x?.[0]||""),String(x?.[1]||"")]) : null;
+    if (!items?.length) return json({error:"invalid_request"},400,headers);
+    const validos = items.filter(([b,p]) => BUCKETS.includes(b) && safeObjectPath(p)), ok = await visibleObjects(request.headers.get("authorization"),profileId,validos);
+    let expiresAt = Date.now()+VALE*1000; const urls = await Promise.all(items.map(async ([b,p]) => { if (!ok.has(b+"|"+p)) return null; const s = await signedForHours(b,p); expiresAt = Math.min(expiresAt,s.expiresAt); return s.url; }));
+    return json({urls,expiresAt},200,headers);
+  }
   const bucket = request.headers.get("x-looply-bucket") || "", path = request.headers.get("x-looply-path") || "";
-  if (!safeObjectPath(path) || !["looply-avatars", "looply-stickers", "looply-gallery", "looply-media", "looply-chat", "looply-letters", "looply-announcements", "looply-secret-messages"].includes(bucket)) return json({ error: "invalid_object" }, 400, headers);
+  if (!safeObjectPath(path) || !BUCKETS.includes(bucket)) return json({ error: "invalid_object" }, 400, headers);
   const url = new URL(request.url);
   if (url.pathname.endsWith("/storage/verify") && request.method === "POST") {
     if(!inspectObject(bucket,path) || inspectObject(bucket,path).type!=="archive"
@@ -315,14 +367,14 @@ export default { async fetch(request) {
     const mime = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const size = Number(request.headers.get("x-looply-size") || 0);
     if (!Number.isSafeInteger(size) || !allowedFile(bucket, path, mime, size, profileId)) return json({ error: "file_not_allowed" }, 400, headers);
-    if (!(await canUploadObject(request.headers.get("authorization"),profileId,bucket,path))) return json({error:"not_owner_of_media_parent"},403,headers);
+    if (!(await canUploadObject(request.headers.get("authorization"),profileId,bucket,path,true))) return json({error:"not_owner_of_media_parent"},403,headers);
     const signed = await signedRequest({ method: "PUT", bucket, path, mime, presignSeconds: 900 });
     return json({ path, uploadUrl: signed.url, expiresIn: 900 }, 200, headers);
   }
   if (url.pathname.endsWith("/storage/upload") && request.method === "PUT") {
     const mime = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase(), bytes = new Uint8Array(await request.arrayBuffer());
     if (!allowedFile(bucket, path, mime, bytes.length, profileId)) return json({ error: "file_not_allowed" }, 400, headers);
-    if (!(await canUploadObject(request.headers.get("authorization"),profileId,bucket,path))) return json({error:"not_owner_of_media_parent"},403,headers);
+    if (!(await canUploadObject(request.headers.get("authorization"),profileId,bucket,path,true))) return json({error:"not_owner_of_media_parent"},403,headers);
     const signed = await signedRequest({ method: "PUT", bucket, path, bytes, mime }), response = await fetch(signed.url, { method: "PUT", headers: signed.headers, body: bytes });
     if (!response.ok) { console.error("S3 object write failed", response.status); return json({ error: "storage_write_failed" }, 502, headers); }
     return json({ path }, 200, headers);
@@ -338,34 +390,17 @@ export default { async fetch(request) {
     if (!response.ok) { console.error("S3 object removal failed", response.status); return json({ error: "storage_remove_failed" }, 502, headers); }
     return json({ path }, 200, headers);
   }
-  // Authenticated same-origin-readable sticker bytes. Image previews can use
-  // signed R2 URLs, but fetch() in a canvas editor cannot bypass R2 CORS.
-  // Enforce the SAME RLS visibility rule as /storage/sign, avoid redirecting
-  // the browser to R2, and never proxy arbitrary user-selected URLs.
+  // O arquivo inteiro, com permissão para o aplicativo desenhar, salvar ou reenviar.
+  // Usa exatamente a mesma regra de quem pode ver em /storage/sign e nunca aceita endereços de fora.
   if (url.pathname.endsWith("/storage/read") && request.method === "POST") {
-    if (bucket !== "looply-stickers" || inspectObject(bucket,path)?.type !== "sticker")
-      return json({error:"invalid_sticker_path"},400,headers);
-    if (!(await canSignObject(request.headers.get("authorization"),profileId,bucket,path)))
-      return json({error:"object_not_visible"},403,headers);
+    if (!inspectObject(bucket,path)) return json({error:"invalid_object"},400,headers);
+    if (!(await visibleObjects(request.headers.get("authorization"),profileId,[[bucket,path]])).has(bucket+"|"+path)) return json({error:"object_not_visible"},403,headers);
     try {
-      const signed = await signedRequest({method:"GET",bucket,path});
-      const upstream = await fetch(signed.url,{method:"GET",headers:signed.headers,cache:"no-store"});
-      if (!upstream.ok) return json({error:"sticker_unavailable"},502,headers);
-      const length = Number(upstream.headers.get("content-length")||0);
-      const type = (upstream.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();
-      if ((length && length>maxBytes(bucket)) || (type && type!=="image/webp"))
-        return json({error:"sticker_invalid_media"},415,headers);
-      const bytes = await upstream.arrayBuffer();
-      if (!bytes.byteLength || bytes.byteLength>maxBytes(bucket))
-        return json({error:"sticker_invalid_size"},413,headers);
-      return new Response(bytes,{status:200,headers:{
-        ...headers,"content-type":"image/webp","cache-control":"private, no-store",
-        "x-content-type-options":"nosniff","content-length":String(bytes.byteLength)
-      }});
-    } catch(error) {
-      console.error("Authenticated sticker read failed",error?.message||error);
-      return json({error:"sticker_read_unavailable"},502,headers);
-    }
+      const signed = await signedRequest({method:"GET",bucket,path}), upstream = await fetch(signed.url,{method:"GET",headers:signed.headers,cache:"no-store"});
+      if (!upstream.ok) return json({error:"object_unavailable"},upstream.status===404?404:502,headers);
+      const type = (upstream.headers.get("content-type")||"application/octet-stream").split(";")[0].trim().toLowerCase(), length = upstream.headers.get("content-length");
+      return new Response(upstream.body,{status:200,headers:{...headers,"content-type":/html|xml|javascript/.test(type)?"application/octet-stream":type,"cache-control":"private, max-age=3600","x-content-type-options":"nosniff",...(length?{"content-length":length}:{})}});
+    } catch(error) { console.error("Authenticated read failed",error?.message||error); return json({error:"object_read_unavailable"},502,headers); }
   }
   if (url.pathname.endsWith("/storage/sign") && request.method === "POST") {
     const permitted=await canSignObject(request.headers.get("authorization"),profileId,bucket,path)

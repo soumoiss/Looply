@@ -1,0 +1,163 @@
+// Conversa com o servidor: mesmos endereços e regras do Looply. No ambiente de teste, um simulador responde.
+import { createClient, SupabaseAuthAdapter } from "./servidor.js";
+import { S, setSigner, uid, wait, avisaTelas, setPonte, link } from "./core.js";
+const T = window.LooplyTeste, HOST = "ep-fancy-smoke-b7d6t1s6", REGION = "c-13.us-east-1.aws.neon.tech";
+export const DATA = `https://${HOST}.apirest.${REGION}/neondb/rest/v1`, FILES = `https://br-round-fog-b7pseu7j-looplystorage.compute.${REGION}`, LIVE = "https://looply-original-realtime-staging.s0upoetamoiss.workers.dev", PUSH = "https://looply-android-push.s0upoetamoiss.workers.dev";
+export const client = createClient({ auth: { url: `https://${HOST}.neonauth.${REGION}/neondb/auth`, adapter: SupabaseAuthAdapter() }, dataApi: { url: DATA } });
+
+// ---------- sessão: o crachá vence a cada poucos minutos e é trocado antes disso ----------
+let token = null, vence = 0, trocando = null;
+const validade = t => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000 || 0; } catch { return 0; } };
+export async function session() { const { data, error } = await client.auth.getSession(); const s = data?.session || null; if (!s && error && ![401, 403, 404].includes(Number(error.status))) throw Object.assign(Error("network"), { status: error.status }); token = s?.access_token || null; vence = token && !T ? validade(token) : 0; return s; }
+export const bearer = () => token;
+const renova = () => trocando ||= session().finally(() => { trocando = null; });
+const emDia = () => token && vence && vence - Date.now() < 40000 ? renova().catch(() => {}) : null;
+export const encerra = async () => { try { await desliga(); } catch {} token = null; vence = 0; marcas = null; limpaEnderecos(); await client.auth.signOut(); };
+
+// ---------- pedidos ----------
+let pausaAte = 0;
+const fail = async r => { const b = await r.json().catch(() => ({})); if (r.status === 402) pausaAte = Date.now() + 3e5; return Object.assign(Error(b.message || b.error || "http_" + r.status), { code: b.code, status: r.status }); };
+async function manda(url, o, repete) { try { return await fetch(url, { cache: "no-store", ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(o.prazo || 30000) } : {}), ...o }); } catch (e) { if (repete) { await wait(650); return manda(url, o, false); } throw Object.assign(Error("network"), { causa: e }); } }
+export async function call(path, { method = "GET", body, prefer, le } = {}) {
+  await emDia(); const vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token ? { authorization: "Bearer " + token } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
+  let r = await vai(); if (r.status === 401 && token && !T) { await renova(); if (token) r = await vai(); }
+  if (!r.ok) throw await fail(r); return r.status === 204 ? null : r.json();
+}
+const qs = q => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) p.append(k, v); return p.toString(); };
+// Só leitura: pode repetir se a rede falhar e não avisa ninguém.
+const LEITURA = /^(v3_self|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id)|mark_conversations_delivered|looply_maintenance_status)/;
+export const rpc = async (n, a = {}) => { const le = LEITURA.test(n) || n === "v26_gartic_action" && a.p_action === "state", r = await call("rpc/" + n, { method: "POST", body: a, le }); if (!le) escreveu(n, a, r); return r; };
+export const get = (t, q = {}) => call(`${t}?${qs(q)}`);
+// listas compridas, em partes
+export const todos = async (t, q = {}, max = 20000) => { const l = []; for (let i = 0; i < max; i += 1000) { const p = await get(t, { ...q, limit: 1000, offset: i }); l.push(...p); if (p.length < 1000) break; } return l; };
+export const ins = async (t, row, q = {}) => { const [r] = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "POST", body: row, prefer: "return=representation" }); escreveu(t, row, r); return r; };
+export const ups = async (t, row, key) => { const [r] = await call(`${t}?${qs({ select: "*", on_conflict: key })}`, { method: "POST", body: row, prefer: "return=representation,resolution=merge-duplicates" }); escreveu(t, row, r); return r; };
+export const upd = async (t, q, row) => { const r = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "PATCH", body: row, prefer: "return=representation" }); escreveu(t, q, r?.[0]); return r; };
+export const del = async (t, q) => { const r = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "DELETE", prefer: "return=representation" }); escreveu(t, q, r?.[0]); return r; };
+export const list = v => `in.(${v.map(x => `"${x}"`).join(",")})`;
+
+// ---------- arquivos ----------
+const store = async (action, bucket, path, body, extra) => { await emDia(); const envio = action === "upload" || action === "upload-url", vai = () => manda(`${FILES}/storage/${action}`, { method: action === "upload" ? "PUT" : "POST", prazo: action === "upload" ? 18e4 : 45000, headers: { authorization: "Bearer " + token, "content-type": envio ? body.type || "application/octet-stream" : "application/json", "x-looply-bucket": bucket, "x-looply-path": path, ...(body?.size ? { "x-looply-size": String(body.size) } : {}) }, body: action === "upload" ? body : JSON.stringify(action === "upload-url" ? {} : { expiresIn: 1800, ...extra }) }, !envio && action !== "remove"); let r = await vai(); if (r.status === 401 && token && !T) { await renova(); r = await vai(); } if (!r.ok) throw await fail(r); return r; };
+export async function upload(bucket, path, blob) {
+  if (blob.type.includes(";")) blob = new Blob([blob], { type: blob.type.split(";")[0] }); const { uploadUrl } = await (await store("upload-url", bucket, path, blob)).json();
+  for (let i = 0; ; i++) { try { const r = await manda(uploadUrl, { method: "PUT", prazo: 6e5, headers: { "content-type": blob.type }, body: blob }); if (r.ok) return path; if (r.status < 500 || i) break; } catch (e) { if (i || !navigator.onLine) break; } await wait(900); }
+  if (blob.size > 25e6 || T) throw Error("envio"); await store("upload", bucket, path, blob); return path;
+}
+export const removeFile = (b, p) => store("remove", b, p).catch(() => {});
+export const readFile = async (b, p) => (await store("read", b, p)).blob();
+// O arquivo inteiro, para desenhar, salvar ou reenviar. Aceita "balde|caminho", endereço local ou de fora.
+export const arquivo = async m => { if (!m.includes("|") || m.startsWith("blob|") || m.startsWith("fora|")) return (await fetch(m.includes("|") ? await link(m) : m)).blob(); const [b, ...p] = m.split("#")[0].split("|"); return readFile(b, p.join("|")); };
+const aqui = new Map(); export const linkAqui = m => { if (!aqui.has(m)) aqui.set(m, arquivo(m).then(b => URL.createObjectURL(b)).catch(e => { aqui.delete(m); throw e; })); return aqui.get(m); };
+// Endereços para ver fotos e vídeos: pedidos em grupo e guardados até vencer, para abrir na hora.
+const GUARDA = "looply.enderecos"; let ends = {}, gt = 0; if (!T) try { ends = JSON.parse(localStorage.getItem(GUARDA)) || {}; } catch {}
+const guarda = () => { clearTimeout(gt); gt = setTimeout(() => { const n = Date.now(), l = Object.entries(ends).filter(([, x]) => x[1] > n).sort((a, b) => b[1][2] - a[1][2]).slice(0, 700); ends = Object.fromEntries(l); try { localStorage.setItem(GUARDA, JSON.stringify(ends)); } catch { ends = {}; } }, 1500); }, limpaEnderecos = () => { ends = {}; clearTimeout(gt); try { localStorage.removeItem(GUARDA); if (window.caches && !T) caches.delete("looply-mini"); } catch {} };
+let fila = [], ft = 0; const assina = (b, p) => new Promise((ok, erro) => { fila.push({ b, p, ok, erro }); if (fila.length === 1) ft = setTimeout(solta, 18); });
+async function solta() {
+  const l = fila.splice(0, 60); if (fila.length) ft = setTimeout(solta, 0);
+  try { const { urls, expiresAt } = await (await store("sign-many", "", "", null, { items: l.map(x => [x.b, x.p]) })).json(); l.forEach((x, i) => { if (!urls[i]) return x.erro(Error("object_not_visible")); ends[x.b + "|" + x.p] = [urls[i], expiresAt - 6e4, Date.now()]; x.ok({ u: urls[i], ate: expiresAt - 6e4 }); }); guarda(); }
+  catch (e) { l.forEach(x => x.erro(e)); }
+}
+// Prévia leve das figurinhas: feita uma vez neste aparelho e guardada.
+let vagas = 4; const espera = []; const vez = () => vagas > 0 ? (vagas--, Promise.resolve()) : new Promise(r => espera.push(r)), livre = () => { const f = espera.shift(); f ? f() : vagas++; };
+async function miniatura(b, p) { const c = window.caches && await caches.open("looply-mini").catch(() => null), k = "/mini/" + encodeURIComponent(p), tem = await c?.match(k).catch(() => null); if (tem) return URL.createObjectURL(await tem.blob()); await vez(); try { const f = await readFile(b, p), im = await createImageBitmap(f), e = Math.min(1, 176 / Math.max(im.width, im.height)), cv = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.width * e)), height: Math.max(1, Math.round(im.height * e)) }); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); im.close(); const m = await new Promise(r => cv.toBlob(r, "image/webp", .8)) || f; await c?.put(k, new Response(m, { headers: { "content-type": m.type } })).catch(() => {}); return URL.createObjectURL(m); } finally { livre(); } }
+setSigner(async (b, p, mini) => {
+  if (b === "fora") return (await import("./externo.js")).capaFora(p); if (T) return (await (await store("sign", b, p, null, mini ? { variant: "mini" } : {})).json()).signedUrl;
+  if (mini) return { u: await miniatura(b, p), ate: Infinity }; const g = ends[b + "|" + p]; if (g && g[1] > Date.now()) { g[2] = Date.now(); return { u: g[0], ate: g[1] }; } return assina(b, p);
+});
+export const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "audio/webm": "webm", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf" };
+export const kindOf = t => t.startsWith("video") ? "video" : t.startsWith("audio") ? "audio" : t.startsWith("image") ? "image" : "file";
+// Fotos são reduzidas antes de subir: carrega mais rápido e gasta menos.
+export async function shrinkImage(file, max = 1600, q = .84) { if (!/^image\/(jpeg|png|webp|heic|heif|avif)/.test(file.type)) return file; try { const b = await createImageBitmap(file, { imageOrientation: "from-image" }), k = Math.min(1, max / Math.max(b.width, b.height)); if (k === 1 && file.size < 5e5 && file.type === "image/jpeg") return file; const c = document.createElement("canvas"); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext("2d").drawImage(b, 0, 0, c.width, c.height); b.close(); const out = await new Promise(r => c.toBlob(r, "image/jpeg", q)); return out || file; } catch { return file; } }
+export const toFile = (blob, name) => new File([blob], name, { type: blob.type });
+
+// ---------- quem sou eu ----------
+export async function loadMe() { const [p] = await get("v3_self_profile", { select: "id,username,display_name,bio,theme,avatar_path" }); if (!p) throw Error("sem perfil"); const [full] = await get("profiles", { select: "*", id: "eq." + p.id }); S.me = { ...p, ...full }; S.admin = await rpc("v3_self_is_admin"); return S.me; }
+export async function loadPeople() { const l = await get("profiles", { select: "id,username,display_name,avatar_path,bio,profile_visibility,playlist_url,created_at", limit: 1000 }); S.people = new Map(l.map(p => [p.id, p])); if (S.me) Object.assign(S.me, S.people.get(S.me.id)); return S.people; }
+
+// ---------- novidades: nada de pedidos com o aplicativo esquecido aberto ----------
+let mexeu = Date.now(), emUso = () => false; export const setEmUso = f => { emUso = f; };
+export const ativo = () => Boolean(T) || emUso() || Date.now() > pausaAte && document.visibilityState === "visible" && Date.now() - mexeu < 6e5;
+for (const e of ["pointerdown", "keydown", "touchstart", "wheel"]) addEventListener(e, () => { const parado = Date.now() - mexeu > 6e5; mexeu = Date.now(); if (parado) acorda(); }, { passive: true, capture: true });
+// De qual assunto trata cada gravação: a tela certa recarrega na hora e os outros aparelhos ficam sabendo.
+const ASSUNTO = [[/^v3_call_signal_send/, "liga"], [/^(v25_ttt|v26_gartic)/, "jogos"], [/^send_story_reply/, "chat"], [/^(chat_|conversation|group_covers|mark_conversation|v4_create_conversation|v36_|v38_|v39_|v41_|v42_|v43_|v44_|v46_|v10_|v52_)/, "chat"], [/^(stor|v5_create_story|v5_attach_story|v5_add_story|record_story)/, "agora"], [/^(post|comment|v5_create_post|v5_attach_post|v4_create_selected|v13_set|v11_set_follow)/, "feed"], [/^(community_letters|letter_|looply_letter|scheduled_|archived_|v24_|v29_|v23_mark_community|v26_hide_sent|looply_register)/, "cartas"], [/^(community_gallery|gallery_|archive_media|set_gallery|v8_|v3_cleanup)/, "galeria"], [/^(music_|v6_|v7_)/, "musica"], [/^notifications/, "avisos"], [/^v11_edit_profile/, "feed"], [/./, "geral"]];
+const tocados = new Set(); let lt = 0, membros = () => null; export const setMembros = f => { membros = f; };
+const sala = x => { const v = x?.conversation_id || x?.p_conversation_id || (Array.isArray(x?.p_conversation_ids) && x.p_conversation_ids.length === 1 ? x.p_conversation_ids[0] : ""); return String(v || "").replace(/^eq\./, ""); };
+function escreveu(n, a, r) {
+  if (T) return; const g = ASSUNTO.find(x => x[0].test(n))[1], c = sala(a) || sala(r); tocados.add(g); if (/^v11_edit_profile|^v8_|^v5_create_story/.test(n)) tocados.add("galeria"); clearTimeout(lt); lt = setTimeout(() => refaz(), 90);
+  conta({ g: [...(g === "chat" || g === "jogos" || g === "liga" ? [g] : [g, "avisos"])], c }); alerta(n, a, r);
+}
+let ultimos = [], uq = 0; const refaz = (...g) => { clearTimeout(lt); let t = [...tocados, ...g]; tocados.clear(); if (t.length) { ultimos = t; uq = Date.now(); } else if (Date.now() - uq < 3000) t = ultimos; avisaTelas(...t); };
+if (!T) setPonte(refaz);
+
+let marcas = null, pulsando = null, denovo = false, pt = 0; const ouvem = new Set(); export const aoPulso = f => { ouvem.add(f); }; export let ultimo = null;
+// Um pedido pequeno diz o que mudou para esta pessoa; só isso é recarregado.
+export function pulso() {
+  if (!S.me || !token) return Promise.resolve(null); if (pulsando) { denovo = true; return pulsando; }
+  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(e => { if (e.status === 401 || e.code === "PGRST301") dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
+}
+const jaja = ms => { clearTimeout(pt); pt = setTimeout(() => ativo() && pulso(), ms); };
+function acorda() { if (T || !S.me) return; liga(); pulso(); }
+let ultimoTic = 0; if (!T) setInterval(() => { if (!S.me || !ativo()) return; const ms = linha.ok ? 45000 : 5000; if (Date.now() - ultimoTic < ms - 400) return; ultimoTic = Date.now(); liga(); pulso(); }, 2500);
+document.addEventListener("visibilitychange", () => { if (T || !S.me) return; if (document.visibilityState === "visible") { mexeu = Date.now(); acorda(); } else setTimeout(() => { if (document.visibilityState === "hidden" && !emUso()) corta(); }, 6e4); });
+addEventListener("online", () => acorda());
+
+// ---------- linha direta entre os aparelhos (avisa que há novidade; o conteúdo vem sempre do servidor) ----------
+const linha = { ws: null, ok: false, indo: false, falhas: 0, volta: 0 }, espias = new Set(); const digitam = new Map();
+const corta = () => { clearTimeout(linha.volta); const w = linha.ws; linha.ws = null; linha.ok = false; try { w?.close(1000, "tchau"); } catch {} };
+async function liga() {
+  if (T || linha.ws || linha.indo || !S.me || !token || !ativo()) return; linha.indo = true;
+  try {
+    await emDia(); const r = await manda(LIVE + "/api/hub-ticket", { method: "POST", prazo: 9000, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: "{}" }); if (!r.ok) throw Error("linha_" + r.status); const { ticket } = await r.json();
+    const w = linha.ws = new WebSocket(LIVE.replace(/^http/, "ws") + "/api/hub", "looply.ticket." + ticket); let visto = Date.now(), bate = 0; const fim = () => { clearInterval(bate); if (linha.ws !== w) return; linha.ws = null; linha.ok = false; linha.falhas++; if (S.me && ativo()) linha.volta = setTimeout(liga, Math.min(60000, 900 * 2 ** Math.min(6, linha.falhas))); };
+    w.addEventListener("open", () => { if (linha.ws !== w) return; linha.ok = true; visto = Date.now(); if (linha.falhas) jaja(50); linha.falhas = 0; bate = setInterval(() => { if (Date.now() - visto > 75000) { try { w.close(); } catch {} return fim(); } try { w.send("ping"); } catch {} }, 28000); });
+    w.addEventListener("message", e => { visto = Date.now(); if (e.data === "pong") return; let m; try { m = JSON.parse(e.data); } catch { return; } ouve(m); }); w.addEventListener("close", fim); w.addEventListener("error", () => { try { w.close(); } catch {} fim(); });
+  } catch (e) { linha.falhas++; linha.volta = setTimeout(liga, Math.min(120000, 1500 * 2 ** Math.min(6, linha.falhas))); } finally { linha.indo = false; }
+}
+function ouve(m) {
+  if (m.type === "typing" && m.c) { const d = digitam.get(m.c) || new Map(); m.on ? d.set(m.user_id, Date.now()) : d.delete(m.user_id); digitam.set(m.c, d); avisaTelas("digita"); if (m.on) setTimeout(() => avisaTelas("digita"), 9100); return; }
+  if (m.type !== "pulse") return; for (const f of espias) f(m); if (document.visibilityState === "visible" || emUso()) jaja(40);
+}
+const conta = m => { const c = m.c, to = c ? membros(c) : null; if (linha.ok) try { linha.ws.send(JSON.stringify({ type: "pulse", ...m, ...(to ? { to } : {}) })); } catch {} };
+export const avisaSala = c => conta({ g: ["chat"], c });
+export const digitando = async c => { const n = Date.now(), d = linha.ok ? [...(digitam.get(c) || [])].filter(([, t]) => n - t < 9000).map(([u]) => u) : []; if (d.length || linha.ok && !ultimo?.digita?.includes(c)) return d; return (await rpc("v41_chat_typing_visible", { p_conversation_id: c })).map(x => x.user_id); };
+export const digito = (c, on) => { const to = membros(c); if (linha.ok && to) { try { linha.ws.send(JSON.stringify({ type: "typing", c, on, to })); return Promise.resolve(); } catch {} } return rpc("v41_chat_typing_update", { p_conversation_id: c, p_typing: on }); };
+// Sala aberta: ouve só o que é dela.
+export function room(id, on) {
+  if (!T) { const f = m => m.c === id && m.g?.includes("liga") && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
+  let ws = null, dead = false, q = []; const start = async () => { try { const r = await fetch(LIVE + "/api/realtime-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; ws = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket); ws.addEventListener("open", () => q.splice(0).forEach(m => ws.send(m))); ws.addEventListener("message", e => { try { on(JSON.parse(e.data)); } catch {} }); ws.addEventListener("close", () => { if (!dead) setTimeout(start, 1500); }); } catch { if (!dead) setTimeout(start, 4000); } }; start(); return { send(m) { const t = JSON.stringify(m); ws?.readyState === 1 ? ws.send(t) : q.push(t); }, close() { dead = true; ws?.close(); } };
+}
+
+// ---------- notificações no celular ----------
+const bate = async (rota, corpo, keepalive) => { if (T || !token) return; try { await fetch(PUSH + rota, { method: "POST", cache: "no-store", credentials: "omit", keepalive: Boolean(keepalive), headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(corpo || {}) }); } catch {} };
+const AVISA = /^(posts|comments|post_likes|comment_likes|stories|story_likes|community_letters|music_dedications|music_comments|music_page_comments|music_track_comments|admin_music_track_comments|community_gallery_media|gallery_media_people|v\d+_.*(create|publish|attach|reaction|share|mention|scheduled|schedule|admin_action|final_actions)|send_story_reply|record_story|v60_signup)/;
+let dt = 0, pendente = false; const drena = k => { clearTimeout(dt); dt = 0; if (!pendente) return; pendente = false; bate("/activity-drain", {}, k); };
+function alerta(n, a, r) {
+  if (n === "chat_messages" && r?.id) { const id = r.id; setTimeout(() => bate("/chat-notify", { messageId: id }), 700); return; } // dá tempo de a foto ou figurinha ser ligada à mensagem
+  if (n === "send_story_reply" && r?.message_id) bate("/chat-notify", { messageId: r.message_id });
+  if (n === "v3_call_signal_send" && a.p_payload?.type === "offer") { bate("/call-ring", { conversationId: a.p_conversation_id }); return; }
+  if (!AVISA.test(n)) return; pendente = true; if (!dt) dt = setTimeout(drena, 4000);
+}
+if (!T) { document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && drena(true)); addEventListener("pagehide", () => drena(true)); setInterval(() => { if (S.me && ativo()) { pendente = true; drena(); } }, 18e4); }
+// Este aparelho recebe notificações da conta que está usando o aplicativo agora.
+let aparelho = null, ligado = ""; async function registra(tentativa = 0) { const f = aparelho; if (T || !f?.token || !f.deviceId || !S.me || !token) return; const k = f.deviceId + f.token + S.me.id; if (k === ligado) return; try { if (await call("rpc/v16_register_android_fcm_token", { method: "POST", body: { p_device_id: f.deviceId, p_fcm_token: f.token } }) !== true) throw Error("aparelho"); ligado = k; } catch (e) { if (tentativa < 5) setTimeout(() => registra(tentativa + 1), 1500 * 2 ** tentativa); } }
+async function desliga() { corta(); if (T || !aparelho?.deviceId || !token) return; await Promise.race([call("rpc/v16_unregister_android_fcm_token", { method: "POST", body: { p_device_id: aparelho.deviceId } }).catch(() => {}), wait(1500)]); ligado = ""; }
+if (!T) { addEventListener("looply:android-fcm-token", e => { aparelho = e.detail; registra(); }); if (window.__looplyNativeFcmToken) aparelho = window.__looplyNativeFcmToken; }
+// recados para o aplicativo Android (no site, nada acontece)
+export const nativo = (t, o = {}) => { try { window.LooplyApp?.postMessage(JSON.stringify({ t, ...o })); } catch {} };
+if (!T) addEventListener("looply:push", () => { mexeu = Date.now(); pulso(); });
+export const comecou = () => { mexeu = Date.now(); nativo("entrou"); if (window.__looplyNativeFcmToken) aparelho = window.__looplyNativeFcmToken; registra(); liga(); return pulso(); };
+
+// ---------- contas ----------
+const erroDe = e => Object.assign(Error(e?.message || "conta"), { status: e?.status, code: e?.code });
+export const trocaSenha = async (atual, nova) => { const r = await client.auth.changePassword({ currentPassword: atual, newPassword: nova }); if (r?.error || !r) throw erroDe(r?.error); };
+export const trocaSenhaDe = async (id, nova) => { const r = await client.auth.admin.setUserPassword({ userId: T ? id : await rpc("v60_admin_neon_id", { p_profile_id: id }), newPassword: nova }); if (r?.error || !r) throw erroDe(r?.error); };
+export async function criaConta({ code, username, password, name }) { // por convite
+  if (T) return rpc("v60_signup", { p_code: code, p_username: username, p_password: password, p_name: name }); const u = username.trim().toLowerCase(); if (!await rpc("v60_username_available", { p_username: u })) throw Error("username_taken"); if (password.length < 8) throw Error("password_short");
+  const r = await client.auth.signUp({ email: u + "@loooply.app", password, name }); if (r?.error) throw Error(/exist/i.test(r.error.message + r.error.code) ? "username_taken" : /password/i.test(r.error.code || "") ? "password_short" : "network"); await session(); if (!token) { const e = await client.auth.signInWithPassword({ email: u + "@loooply.app", password }); if (e?.error) throw erroDe(e.error); await session(); } return rpc("v60_signup", { p_code: code, p_username: u, p_name: name });
+}
+const letras = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+export async function criaPessoa({ name, username, password }) { // pela administração
+  if (T) return rpc("v60_admin_quick_user", { p_name: name, p_username: username, p_password: password }); const base = (username || name.normalize("NFD").replace(/[^\x20-\x7e]/g, "").toLowerCase().split(" ")[0]).replace(/[^a-z0-9_]/g, "").slice(0, 16).padEnd(3, "0"); let u = base; for (let i = 2; !await rpc("v60_username_available", { p_username: u }); i++) { if (username || i > 60) throw Error("username_taken"); u = base + i; }
+  const senha = password || base.slice(0, 8) + "-" + letras(5); if (senha.length < 8) throw Error("password_short"); const r = await client.auth.admin.createUser({ email: u + "@loooply.app", password: senha, name, role: "user" }); if (r?.error) throw erroDe(r.error); const id = r?.data?.user?.id || r?.data?.id; const x = await rpc("v60_admin_link_user", { p_neon_user_id: id, p_username: u, p_name: name }); return { ...x, password: senha };
+}
+export const newId = uid;

@@ -3,13 +3,13 @@ package com.soumoiss.looply
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.DownloadManager
-import android.content.Context
+import android.app.NotificationManager
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.Animatable
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.Network
@@ -18,1124 +18,490 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.Message
-import android.provider.Settings
 import android.provider.MediaStore
-import android.os.Handler
-import android.os.Looper
+import android.provider.Settings
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.window.OnBackInvokedCallback
-import android.window.OnBackInvokedDispatcher
-import android.webkit.CookieManager
+import android.view.WindowManager
+import android.provider.OpenableColumns
+import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.webkit.WebChromeClient.FileChooserParams
-import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.WebSettings
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import android.webkit.URLUtil
 import androidx.core.content.FileProvider
-import androidx.webkit.WebViewAssetLoader
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.lang.ref.WeakReference
+import java.util.UUID
+import kotlin.concurrent.thread
 
+/** Looply: o site em tela cheia, com câmera, galeria, microfone, arquivos, notificações e chamadas do aparelho. */
 class MainActivity : Activity() {
-    private data class PendingDownload(
-        val url: String,
-        val userAgent: String?,
-        val disposition: String?,
-        val mimeType: String?
-    )
+    private lateinit var raiz: FrameLayout
+    private lateinit var web: WebView
+    private var cheia: View? = null
+    private var arquivos: ValueCallback<Array<Uri>>? = null
+    private var tipoCamera: String? = null
+    private var fotoUri: Uri? = null
+    private var fotoArquivo: File? = null
+    private var pedidoWeb: PermissionRequest? = null
+    private var pedidoLocal: Pair<String, GeolocationPermissions.Callback>? = null
+    private var baixando: File? = null
+    private var baixandoSaida: FileOutputStream? = null
+    private var recebidos: JSONObject? = null
+    private val chegaram = ArrayList<Triple<File, String, String>>()
+    private lateinit var espera: LinearLayout
+    private lateinit var tentar: TextView
+    private var semRede = false
+    private var emLigacao = false
+    private var esperaRede: ConnectivityManager.NetworkCallback? = null
+    private var topo = 0
+    private var base = 0
 
-    private lateinit var root: FrameLayout
-    private lateinit var webView: WebView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var errorPanel: LinearLayout
-    private lateinit var errorTitle: TextView
-    private lateinit var errorMessage: TextView
-
-    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingNativeCaptureKind: String? = null
-    private var nativeCameraOutputUri: Uri? = null
-    private var nativeCameraOutputFile: File? = null
-    private var pendingDownload: PendingDownload? = null
-    private var pendingWebPermission: PermissionRequest? = null
-    private var pendingWebResources: Array<String> = emptyArray()
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var navigationSequence = 0
-    private var reloadLocked = false
-    private var networkCallbackRegistered = false
-    private var wasOffline = false
-    private var backInvokedCallback: OnBackInvokedCallback? = null
-
-    private val connectivityManager by lazy {
-        getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    }
-
-    private val assetLoader by lazy {
-        WebViewAssetLoader.Builder()
-            .setDomain(GITHUB_PAGES_HOST)
-            .addPathHandler("/Looply/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-    }
-
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            runOnUiThread {
-                if (wasOffline) {
-                    wasOffline = false
-                    loadLooply()
-                }
-            }
+    override fun onCreate(salvo: Bundle?) {
+        super.onCreate(salvo)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        raiz = FrameLayout(this)
+        raiz.setBackgroundColor(getColor(R.color.tinta))
+        setContentView(raiz)
+        montarEspera()
+        ViewCompat.setOnApplyWindowInsetsListener(raiz) { _, i ->
+            val barras = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val teclado = i.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val d = resources.displayMetrics.density
+            topo = Math.round(barras.top / d)
+            base = if (teclado > 0) 0 else Math.round(barras.bottom / d)
+            raiz.setPadding(barras.left, 0, barras.right, teclado)
+            margens()
+            WindowInsetsCompat.CONSUMED
         }
-
-        override fun onLost(network: Network) {
-            runOnUiThread {
-                if (!hasInternet()) {
-                    wasOffline = true
-                    showError(
-                        "Sem conexão com a internet",
-                        "Conecte-se à internet para sincronizar o Looply com suas conversas, publicações e mídias."
-                    )
-                }
-            }
-        }
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(22, 15, 32)
-        window.navigationBarColor = Color.rgb(22, 15, 32)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
-
-        createLayout()
-        configureWebView()
-        requestNotificationPermissionIfNeeded()
         if (Build.VERSION.SDK_INT >= 33) {
-            backInvokedCallback = OnBackInvokedCallback { handleBack() }
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                backInvokedCallback!!
-            )
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { voltar() }
         }
+        // no emulador, a prova automática conversa com a página
+        if (Build.FINGERPRINT.contains("sdk") || Build.HARDWARE.contains("ranchu")) WebView.setWebContentsDebuggingEnabled(true)
+        criar()
+        // arquivos recebidos não passam pelo service worker, mas ele também sabe entregá-los
+        ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(r: WebResourceRequest) = recebido(r.url)
+        })
+        if (salvo == null || web.restoreState(salvo) == null) web.loadUrl(destino(intent) ?: INICIO)
+        if (salvo == null) chegou(intent)
+        atual = WeakReference(this)
+    }
 
-        val restored = savedInstanceState?.let { webView.restoreState(it) != null } ?: false
-        if (!restored) {
-            if (hasInternet()) loadLooply() else {
-                wasOffline = true
-                showError(
-                    "Sem conexão com a internet",
-                    "O Looply precisa de internet para conectar sua conta e sincronizar suas mídias."
-                )
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        setIntent(i)
+        destino(i)?.let { web.loadUrl(it) }
+        chegou(i)
+    }
+
+    /** Um endereço do próprio Looply aberto de fora ou a tela pedida por uma notificação. */
+    private fun destino(i: Intent?): String? {
+        if (i == null) return null
+        val rota = i.getStringExtra(ROTA)
+        if (rota == null) return i.takeIf { it.action == Intent.ACTION_VIEW }?.dataString?.takeIf { it.startsWith(INICIO) }
+        i.removeExtra(ROTA)
+        if (!ROTAS.matches(rota)) return null
+        if (rota.endsWith("/atende") || rota.endsWith("/recusa")) {
+            // só atende ou recusa uma chamada que tocou de verdade neste aparelho
+            val c = rota.removePrefix("#/c/").substringBefore("/")
+            val p = getSharedPreferences(APARELHO, MODE_PRIVATE)
+            if (p.getString("pending_incoming_call", null) != c || System.currentTimeMillis() - p.getLong("pending_incoming_call_at", 0) !in 0..45_000L) return null
+            p.edit().remove("pending_incoming_call").remove("pending_incoming_call_at").apply()
+            getSystemService(NotificationManager::class.java).cancel(c.hashCode())
+        }
+        return INICIO + rota
+    }
+
+    // ---------- a logomarca gira enquanto o Looply abre ----------
+    private fun montarEspera() {
+        val d = resources.displayMetrics.density
+        val logo = ImageView(this).apply { setImageResource(R.drawable.marca_giratoria); contentDescription = "Looply" }
+        tentar = TextView(this).apply {
+            text = "Tentar de novo"; textSize = 16f; setTextColor(getColor(R.color.tinta)); gravity = Gravity.CENTER; visibility = View.INVISIBLE
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 99 * d }
+            setPadding((28 * d).toInt(), (14 * d).toInt(), (28 * d).toInt(), (14 * d).toInt()); setOnClickListener { deNovo() }
+        }
+        espera = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            addView(logo, LinearLayout.LayoutParams((228 * d).toInt(), (228 * d).toInt())); addView(tentar, LinearLayout.LayoutParams(-2, -2))
+        }
+        raiz.addView(espera, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        (logo.drawable as? Animatable)?.start()
+    }
+
+    // ---------- conteúdo compartilhado por outros aplicativos ----------
+    @Suppress("DEPRECATION")
+    private fun chegou(i: Intent?) {
+        val varios = i?.action == Intent.ACTION_SEND_MULTIPLE
+        if (i == null || (i.action != Intent.ACTION_SEND && !varios)) return
+        val uris = LinkedHashSet<Uri>()
+        if (varios) i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris += it } else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris += it }
+        i.clipData?.let { c -> for (n in 0 until c.itemCount) c.getItemAt(n).uri?.let { uris += it } }
+        val texto = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT)).distinct().filter { it.isNotBlank() }
+            .let { l -> if (l.size == 2 && l[1].contains(l[0])) l[1] else l.joinToString("\n") }
+        val tipo = i.type.orEmpty()
+        i.action = Intent.ACTION_MAIN // girar a tela ou voltar não repete o recebimento
+        thread {
+            val pasta = File(cacheDir, "recebido").apply { deleteRecursively(); mkdirs() }
+            val lista = JSONArray()
+            val novos = ArrayList<Triple<File, String, String>>()
+            // só conteúdo de outros aplicativos, nunca arquivos internos do Looply
+            for (u in uris.filter { it.scheme == "content" && it.authority != "$packageName.fileprovider" }.take(10)) try {
+                var nome = "arquivo"
+                contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0)?.let { nome = it } }
+                val t = contentResolver.getType(u) ?: tipo
+                val f = File(pasta, "${novos.size}")
+                contentResolver.openInputStream(u)?.use { e -> FileOutputStream(f).use { e.copyTo(it) } }
+                if (f.length() > 0) { lista.put(JSONObject().put("n", novos.size).put("nome", nome).put("tipo", t)); novos += Triple(f, nome, t) }
+            } catch (_: Exception) {}
+            runOnUiThread {
+                if (lista.length() == 0 && texto.isBlank()) return@runOnUiThread
+                chegaram.clear(); chegaram += novos
+                recebidos = JSONObject().put("t", "recebidos").put("texto", texto).put("arquivos", lista)
+                web.evaluateJavascript("dispatchEvent(new Event('looply:recebido'))", null)
             }
         }
-        handleNotificationRoute(intent)
     }
 
-    override fun onNewIntent(intent: Intent?) {
-        super.onNewIntent(intent)
-        if (intent != null) { setIntent(intent); handleNotificationRoute(intent) }
+    private fun recebido(u: Uri): WebResourceResponse? {
+        val s = u.toString()
+        if (!s.startsWith(INICIO + "__recebido/")) return null
+        val x = u.lastPathSegment?.toIntOrNull()?.let { chegaram.getOrNull(it) }
+        val c = mapOf("Cache-Control" to "no-store")
+        return if (x == null || !x.first.exists()) WebResourceResponse("text/plain", "utf-8", 404, "Nada aqui", c, "".byteInputStream())
+        else WebResourceResponse(x.third.ifBlank { "application/octet-stream" }, null, 200, "OK", c + ("Content-Length" to x.first.length().toString()), FileInputStream(x.first))
     }
 
-    private fun handleNotificationRoute(intent: Intent) {
-        val route = intent.getStringExtra("looply_route") ?: return
-        val id = "[a-fA-F0-9-]{36}"
-        val allowed = Regex("""(?:conversa\.html\?id=$id(?:&nativeCallAction=(?:accept|decline))?|chat\.html|cartas\.html(?:\?letterId=$id)?|musicas\.html(?:#dedication-$id)?|home\.html(?:\?storyId=$id#stories|#stories|#post-$id)?|galeria\.html|notificacoes\.html)""")
-        if (!route.matches(allowed)) return
-        if (route.contains("&nativeCallAction=")) {
-            val callId = route.substringAfter("conversa.html?id=").substringBefore("&")
-            val prefs = getSharedPreferences("looply_android_device", MODE_PRIVATE)
-            val age = System.currentTimeMillis() - prefs.getLong("pending_incoming_call_at",0)
-            if (prefs.getString("pending_incoming_call",null) != callId || age !in 0..45000L) return
-            prefs.edit().remove("pending_incoming_call").remove("pending_incoming_call_at").apply()
-            (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager)
-                .cancel(callId.hashCode())
-        }
-        webView.post { webView.loadUrl("$REMOTE_START_URL$route") }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        if (!networkCallbackRegistered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            try {
-                connectivityManager.registerDefaultNetworkCallback(networkCallback)
-                networkCallbackRegistered = true
-            } catch (_: SecurityException) {
-                // INTERNET permission is declared; keep the current page usable if Android blocks observation.
-            }
-        }
-    }
-
-    override fun onStop() {
-        unregisterNetworkCallback()
-        super.onStop()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::webView.isInitialized) {
-            webView.onResume()
-            syncFirebaseTokenToWeb(webView.url)
-            if (wasOffline && hasInternet()) {
-                wasOffline = false
-                loadLooply()
-            }
-        }
-    }
-
-    override fun onPause() {
-        if (::webView.isInitialized) webView.onPause()
-        super.onPause()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        if (::webView.isInitialized) webView.saveState(outState)
-        super.onSaveInstanceState(outState)
-    }
-
-    @Deprecated("Use the predictive back dispatcher on Android 13 and newer.")
-    override fun onBackPressed() {
-        if (Build.VERSION.SDK_INT < 33) handleBack()
-    }
-
-    private fun handleBack() {
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            finish()
-        }
-    }
-
-    private fun createLayout() {
-        root = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(22, 15, 32))
-            fitsSystemWindows = false
-        }
-
-        webView = WebView(this).apply {
-            setBackgroundColor(Color.rgb(22, 15, 32))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-        root.addView(webView)
-
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progressTintList = ColorStateList.valueOf(Color.rgb(151, 82, 255))
-            progressBackgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-            visibility = View.GONE
-        }
-        root.addView(
-            progressBar,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(3),
-                Gravity.TOP
-            )
-        )
-
-        errorPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(28), dp(28), dp(28))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(35, 25, 48))
-                cornerRadius = dp(22).toFloat()
-            }
-            visibility = View.GONE
-        }
-
-        errorTitle = TextView(this).apply {
-            text = "Looply indisponível"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        errorMessage = TextView(this).apply {
-            textSize = 15f
-            setTextColor(Color.rgb(218, 208, 229))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(20))
-        }
-        val retryButton = Button(this).apply {
-            text = "Recarregar"
-            contentDescription = "Recarregar Looply"
-            isAllCaps = false
-            setOnClickListener { reloadCurrentPage() }
-        }
-        val homeButton = Button(this).apply {
-            text = "Voltar ao início"
-            isAllCaps = false
-            setOnClickListener { if (hasInternet()) loadLooply() else
-                showError("Sem conexão com a internet", "Conecte-se à internet e tente novamente.") }
-        }
-        errorPanel.addView(errorTitle)
-        errorPanel.addView(errorMessage)
-        errorPanel.addView(
-            retryButton,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        errorPanel.addView(homeButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(
-            errorPanel,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            ).apply {
-                leftMargin = dp(24)
-                rightMargin = dp(24)
-            }
-        )
-
-        // Never put a floating native button over the web header: it hid the
-        // actual Looply settings/menu control on narrow Samsung screens.
-        // Native recovery is available in errorPanel, independently of JS;
-        // the watchdog below reveals the panel when a load stalls.
-
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            } else {
-                @Suppress("DEPRECATION")
-                view.setPadding(
-                    insets.systemWindowInsetLeft,
-                    insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight,
-                    insets.systemWindowInsetBottom
-                )
-            }
-            insets
-        }
-
-        setContentView(root)
-    }
-
-    /**
-     * Android WebView allows origin-scoped document-start code in cross-origin
-     * frames. This is the only supported Looply-side path to REQUEST audible
-     * playback of <video> inside an Instagram embed. Instagram can still decline
-     * to create a video element or reject play(); no silent download is attempted.
-     *
-     * The script is inert on ordinary Instagram pages and until the trusted
-     * Looply parent explicitly activates this particular iframe.
-     */
-    private fun installInstagramReelAutoplayAdapter() {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val script = """
-            (() => {
-              if (!/^\/(?:reel|p|tv)\/[^\/]+\/embed(?:\/|$)/i.test(location.pathname)) return;
-              const parents = new Set([
-                'https://soumoiss.github.io',
-                'https://appassets.androidplatform.net'
-              ]);
-              let active = false, withSound = true;
-              const prepared = new WeakSet();
-              const videos = () => document.querySelectorAll('video');
-              function playVisible() {
-                if (!active || document.hidden) return;
-                for (const video of videos()) {
-                  if (!prepared.has(video)) {
-                    prepared.add(video);
-                    video.addEventListener('canplay', () => {
-                      if (active && !document.hidden) playVisible();
-                    }, {passive:true});
-                  }
-                  video.autoplay = true;
-                  video.playsInline = true;
-                  video.defaultMuted = !withSound;
-                  video.muted = !withSound;
-                  video.volume = withSound ? 1 : 0;
-                  if (video.paused) {
-                    try {
-                      const pending = video.play();
-                      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
-                    } catch {}
-                  }
-                }
-              }
-              const changes = new MutationObserver(() => {
-                if (active) playVisible();
-              });
-              changes.observe(document, {childList:true, subtree:true});
-              window.addEventListener('message', event => {
-                if (event.source !== window.parent || !parents.has(event.origin)) return;
-                const data = event.data;
-                if (!data || data.type !== 'looply:reels-media') return;
-                if (data.action === 'play') {
-                  active = true;
-                  playVisible();
-                } else if (data.action === 'unMute') {
-                  withSound = true;
-                  playVisible();
-                } else if (data.action === 'mute') {
-                  withSound = false;
-                  playVisible();
-                } else if (data.action === 'pause') {
-                  active = false;
-                  for (const video of videos()) video.pause();
-                }
-              });
-              document.addEventListener('visibilitychange', () => {
-                if (document.hidden) {
-                  for (const video of videos()) video.pause();
-                } else {
-                  playVisible();
-                }
-              });
-            })();
-        """.trimIndent()
-        runCatching {
-            WebViewCompat.addDocumentStartJavaScript(
-                webView, script, setOf("https://www.instagram.com")
-            )
-        }
-    }
-
-    private fun configureWebView() {
-        webView.settings.apply {
+    @Suppress("SetJavaScriptEnabled")
+    private fun criar() {
+        web = WebView(this)
+        web.setBackgroundColor(Color.TRANSPARENT)
+        web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.isVerticalScrollBarEnabled = false
+        raiz.addView(web, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = false
-            allowFileAccess = false
-            // HTML file inputs return content:// URIs from Android's system picker.
-            // WebView must be allowed to read those user-selected content URIs for uploads.
-            // File URLs and cross-origin file access remain disabled below.
-            allowContentAccess = true
-            allowFileAccessFromFileURLs = false
-            allowUniversalAccessFromFileURLs = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(true)
-            loadsImagesAutomatically = true
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            setSupportZoom(false)
-            builtInZoomControls = false
-            displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
-            cacheMode = WebSettings.LOAD_DEFAULT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                safeBrowsingEnabled = true
+            allowFileAccess = false
+            textZoom = 100
+            setSupportZoom(false)
+            userAgentString = "$userAgentString Looply/${packageManager.getPackageInfo(packageName, 0).versionName}"
+        }
+        // Só o próprio site fala com o aplicativo; vídeos incorporados não têm acesso.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "LooplyApp", setOf(ORIGEM)) { _, m, _, principal, volta ->
+                if (principal) try { recado(JSONObject(m.data ?: "{}"), volta) } catch (e: Exception) { aviso("Não foi possível concluir") }
             }
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        // Instalar ANTES de navegar: o script precisa existir quando cada iframe
-        // oficial do Instagram nasce. Origem restrita; sem scraping nem downloads.
-        installInstagramReelAutoplayAdapter()
-        ChatAvatarCache.register(this, webView)
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView,
-                request: WebResourceRequest
-            ) = assetLoader.shouldInterceptRequest(request.url)
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView,
-                request: WebResourceRequest
-            ): Boolean {
-                if (!request.isForMainFrame) return false
-                return routeTopLevelUrl(request.url)
-            }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                val sequence = ++navigationSequence
-                progressBar.progress = 0
-                progressBar.visibility = View.VISIBLE
-                errorPanel.visibility = View.GONE
-                // Reject an outstanding capture permission request when its
-                // originating page is replaced, instead of authorizing a new page.
-                pendingWebPermission?.deny()
-                pendingWebPermission = null
-                pendingWebResources = emptyArray()
-                // A completed HTML response does not mean the SPA initialized:
-                // index.html may stay on the splash indefinitely after a JS/auth failure.
-                mainHandler.postDelayed({
-                    if (isFinishing || isDestroyed || sequence != navigationSequence) return@postDelayed
-                    val current = webView.url.orEmpty().substringBefore("?").substringBefore("#")
-                    if (progressBar.visibility == View.VISIBLE || current.endsWith("/index.html")) {
-                        webView.stopLoading()
-                        showError("O Looply demorou para abrir",
-                            "A inicialização não foi concluída. Recarregue ou volte ao início.")
-                    }
-                }, 20000L)
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                progressBar.progress = 100
-                progressBar.visibility = View.GONE
-                syncFirebaseTokenToWeb(url)
-            }
-
-            override fun onReceivedError(
-                view: WebView,
-                request: WebResourceRequest,
-                error: android.webkit.WebResourceError
-            ) {
-                if (request.isForMainFrame) {
-                    progressBar.visibility = View.GONE
-                    showError(
-                        if (hasInternet()) "Não foi possível abrir o Looply" else "Sem conexão com a internet",
-                        if (hasInternet()) "O conteúdo local não carregou corretamente. Tente novamente."
-                        else "Conecte-se à internet para sincronizar sua conta e mídias."
-                    )
-                }
-            }
-
-            override fun onReceivedHttpError(
-                view: WebView,
-                request: WebResourceRequest,
-                response: android.webkit.WebResourceResponse
-            ) {
-                if (request.isForMainFrame && response.statusCode >= 400) {
-                    progressBar.visibility = View.GONE
-                    showError(
-                        "Looply indisponível",
-                        "Não foi possível carregar esta página. Tente novamente."
-                    )
-                }
-            }
-
-            override fun onRenderProcessGone(
-                view: WebView, detail: RenderProcessGoneDetail
-            ): Boolean {
-                // A crashed renderer cannot be reused. Replace the WebView in place.
-                ++navigationSequence
-                pendingWebPermission?.deny()
-                pendingWebPermission = null
-                pendingWebResources = emptyArray()
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.destroy()
-                webView = WebView(this@MainActivity).apply {
-                    setBackgroundColor(Color.rgb(22, 15, 32))
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                }
-                root.addView(webView, 0)
-                configureWebView()
-                showError("O Looply precisou reiniciar",
-                    "O componente de navegação foi encerrado pelo Android. Toque em Recarregar.")
+        ChatAvatarCache.register(this, web)
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                if (!r.isForMainFrame || r.url.toString().startsWith(INICIO)) return false
+                fora(r.url)
                 return true
             }
-
-            override fun onReceivedSslError(
-                view: WebView,
-                handler: android.webkit.SslErrorHandler,
-                error: android.net.http.SslError
-            ) {
-                handler.cancel()
-                progressBar.visibility = View.GONE
-                showError(
-                    "Conexão segura indisponível",
-                    "O certificado do servidor não pôde ser validado. Tente novamente mais tarde."
-                )
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = recebido(r.url)
+            override fun onPageCommitVisible(v: WebView, u: String) {
+                margens()
+                if (!semRede) { v.visibility = View.VISIBLE; espera.visibility = View.GONE }
             }
-        }
-
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView, newProgress: Int) {
-                progressBar.progress = newProgress
-                if (newProgress >= 100) progressBar.visibility = View.GONE
+            override fun onPageFinished(v: WebView, u: String) {
+                margens(); aparelho()
+                if (!semRede) { v.visibility = View.VISIBLE; espera.visibility = View.GONE }
             }
-
-            override fun onShowFileChooser(
-                view: WebView,
-                callback: ValueCallback<Array<Uri>>,
-                params: FileChooserParams
-            ): Boolean {
-                // Resolve the previous WebView callback before accepting a new chooser request.
-                fileChooserCallback?.onReceiveValue(null)
-                fileChooserCallback = callback
-
-                // An explicit <input capture="environment"> from Right Now must open
-                // Android's camera app, NOT the gallery/DocumentsUI picker.
-                // Generic file inputs intentionally continue through the existing picker.
-                val accepted = params.acceptTypes.flatMap { it.split(",") }
-                    .map { it.trim().substringBefore(";").lowercase() }
-                val captureKind = if (params.isCaptureEnabled &&
-                    params.mode == FileChooserParams.MODE_OPEN &&
-                    view.url.orEmpty().startsWith(REMOTE_START_URL)) {
-                    when {
-                        accepted.any { it.startsWith("image/") } -> "image"
-                        accepted.any { it.startsWith("video/") } -> "video"
-                        else -> null
-                    }
-                } else null
-                if (captureKind != null) {
-                    if (checkSelfPermission(Manifest.permission.CAMERA) !=
-                        PackageManager.PERMISSION_GRANTED) {
-                        pendingNativeCaptureKind = captureKind
-                        requestPermissions(arrayOf(Manifest.permission.CAMERA),
-                            REQUEST_NATIVE_CAMERA)
-                    } else if (!launchNativeCamera(captureKind)) {
-                        cancelNativeCamera("Não foi possível abrir a câmera do dispositivo.")
-                    }
-                    return true
-                }
-
-                val intents = mutableListOf<Intent>()
-                try {
-                    // Android's documented WebView flow: launch createIntent() directly,
-                    // rather than wrapping it in a second chooser intent.
-                    intents += params.createIntent()
-                } catch (_: Exception) {
-                    // Older/custom WebView implementations may not provide a usable intent.
-                }
-
-                // Fallbacks support Android Photo Picker / DocumentsUI on vendor builds
-                // where the WebView-generated intent cannot be resolved.
-                val mimeTypes = params.acceptTypes
-                    .flatMap { it.split(",") }
-                    .map { it.trim().substringBefore(";") }
-                    .filter { it.isNotBlank() && (it == "*/*" || it.contains("/")) }
-                    .distinct()
-                    .toTypedArray()
-                val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = mimeTypes.firstOrNull() ?: "*/*"
-                    if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
-                    if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                }
-                intents += fallback
-
-                val documentIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = mimeTypes.firstOrNull() ?: "*/*"
-                    if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
-                    if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                }
-                intents += documentIntent
-
-                for (pickerIntent in intents.distinctBy { it.action to it.type }) {
-                    try {
-                        startActivityForResult(pickerIntent, REQUEST_FILE_CHOOSER)
-                        return true
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        // Try the next compatible system picker.
-                    } catch (_: SecurityException) {
-                        // Continue to the system picker fallback.
-                    } catch (_: Exception) {
-                        // OEM picker incompatibility; try the next intent.
-                    }
-                }
-
-                fileChooserCallback?.onReceiveValue(null)
-                fileChooserCallback = null
-                Toast.makeText(
-                    this@MainActivity,
-                    "Nenhum seletor de arquivos compatível foi encontrado no dispositivo.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return true
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
+                if (r.isForMainFrame) semConexao()
             }
-
-            override fun onPermissionRequest(request: PermissionRequest) {
-                authorizeWebMedia(request)
+            override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) {
+                if (r.isForMainFrame && e.statusCode >= 400) semConexao()
             }
-
-            override fun onPermissionRequestCanceled(request: PermissionRequest) {
-                if (pendingWebPermission === request) {
-                    pendingWebPermission = null
-                    pendingWebResources = emptyArray()
-                }
-            }
-
-            override fun onCreateWindow(
-                view: WebView,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message
-            ): Boolean {
-                if (!isUserGesture) return false
-                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                val popup = WebView(this@MainActivity)
-                popup.settings.javaScriptEnabled = true
-                popup.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView,
-                        request: WebResourceRequest
-                    ): Boolean {
-                        routePopup(view, request.url.toString())
-                        return true
-                    }
-
-                    override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                        if (!url.isNullOrBlank() && url != "about:blank") {
-                            routePopup(view, url)
-                        }
-                    }
-                }
-                transport.webView = popup
-                resultMsg.sendToTarget()
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+                raiz.removeView(v); v.destroy(); criar(); web.loadUrl(INICIO)
                 return true
             }
         }
-
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            startDownload(url, userAgent, contentDisposition, mimeType)
-        }
+        web.webChromeClient = Janela()
     }
 
-    private fun routePopup(popup: WebView, rawUrl: String) {
-        if (popup.tag == true) return
-        popup.tag = true
-        val uri = Uri.parse(rawUrl)
-        if (isTrustedWebOrigin(uri)) {
-            webView.loadUrl(rawUrl)
-        } else {
-            launchExternal(uri)
-        }
-        popup.post {
-            (popup.parent as? ViewGroup)?.removeView(popup)
-            popup.stopLoading()
-            popup.destroy()
-        }
-    }
-
-    private fun routeTopLevelUrl(uri: Uri): Boolean {
-        // Somente a página principal do Looply pode pedir o seletor nativo.
-        // Não expomos JavascriptInterface a iframes de terceiros.
-        if (uri.scheme.equals("looply-share", ignoreCase = true)) {
-            val page = webView.url?.let { runCatching { Uri.parse(it) }.getOrNull() }
-            val currentTrusted = page != null && isTrustedWebOrigin(page) &&
-                page.path?.startsWith("/Looply/") == true
-            val target = uri.getQueryParameter("url")?.let {
-                runCatching { Uri.parse(it) }.getOrNull()
-            }
-            if (currentTrusted && uri.host.equals("external", ignoreCase = true) &&
-                target != null && isShareableLooplyPost(target)) {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, target.toString())
-                    putExtra(Intent.EXTRA_SUBJECT, "Publicação no Looply")
+    private inner class Janela : WebChromeClient() {
+        // Foto e Vídeo do Why Now pedem "capture": abre o aplicativo de câmera do aparelho.
+        override fun onShowFileChooser(v: WebView, c: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+            arquivos?.onReceiveValue(null)
+            arquivos = c
+            val aceita = p.acceptTypes.flatMap { it.split(",") }.map { it.trim().substringBefore(";").lowercase() }
+            if (p.isCaptureEnabled && p.mode == FileChooserParams.MODE_OPEN) {
+                val tipo = if (aceita.any { it.startsWith("video/") } && aceita.none { it.startsWith("image/") }) "video" else "image"
+                if (tem(Manifest.permission.CAMERA)) camera(tipo) else {
+                    tipoCamera = tipo
+                    requestPermissions(arrayOf(Manifest.permission.CAMERA), PEDE_CAMERA)
                 }
-                try {
-                    startActivity(Intent.createChooser(send, "Compartilhar publicação"))
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Nenhum aplicativo de compartilhamento disponível.", Toast.LENGTH_LONG).show()
-                }
+                return true
             }
+            val tipos = aceita.filter { it.contains("/") }.distinct().toTypedArray()
+            val varios = p.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+            val escolher = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = if (tipos.size == 1) tipos[0] else "*/*"
+                if (tipos.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, tipos)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, varios)
+            }
+            val fotos = tipos.isNotEmpty() && tipos.all { it.startsWith("image/") || it.startsWith("video/") }
+            val opcoes = mutableListOf<Intent>()
+            if (fotos && Build.VERSION.SDK_INT >= 33) opcoes += Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                if (tipos.size == 1) type = tipos[0]
+                if (varios) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 20)
+            }
+            opcoes += escolher
+            for (i in opcoes) try { startActivityForResult(i, VOLTA_ARQUIVO); return true } catch (_: Exception) {}
+            entregar(null)
+            aviso("Nenhum aplicativo para escolher arquivos")
             return true
         }
-        if (isTrustedWebOrigin(uri)) return false
-        if (uri.scheme.equals("https", ignoreCase = true) ||
-            uri.scheme.equals("mailto", ignoreCase = true) ||
-            uri.scheme.equals("tel", ignoreCase = true)
-        ) {
-            launchExternal(uri)
+
+        override fun onPermissionRequest(r: PermissionRequest) = runOnUiThread {
+            val falta = r.resources.mapNotNull {
+                when (it) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+                    else -> null
+                }
+            }
+            if (r.origin.toString().trimEnd('/') != ORIGEM || falta.size != r.resources.size) r.deny()
+            else if (falta.all { tem(it) }) r.grant(r.resources)
+            else { pedidoWeb?.deny(); pedidoWeb = r; requestPermissions(falta.toTypedArray(), PEDE_WEB) }
         }
-        return true
+
+        override fun onGeolocationPermissionsShowPrompt(o: String, c: GeolocationPermissions.Callback) {
+            if (o.trimEnd('/') != ORIGEM) return c.invoke(o, false, false)
+            if (tem(Manifest.permission.ACCESS_FINE_LOCATION) || tem(Manifest.permission.ACCESS_COARSE_LOCATION)) return c.invoke(o, true, false)
+            pedidoLocal = o to c
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), PEDE_LOCAL)
+        }
+
+        override fun onShowCustomView(v: View, c: CustomViewCallback) {
+            onHideCustomView(); cheia = v; v.setBackgroundColor(Color.BLACK); raiz.addView(v)
+        }
+        override fun onHideCustomView() { cheia?.let { raiz.removeView(it) }; cheia = null }
     }
 
-    private fun isShareableLooplyPost(uri: Uri): Boolean {
-        if (!uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals(GITHUB_PAGES_HOST, ignoreCase = true) ||
-            uri.path !in setOf("/Looply/home.html", "/Looply/reels.html") ||
-            !uri.query.isNullOrEmpty()
-        ) return false
-        val id = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-        return uri.fragment?.matches(Regex("post-$id")) == true
-    }
-
-    private fun isTrustedWebOrigin(uri: Uri): Boolean {
-        if (!uri.scheme.equals("https", ignoreCase = true)) return false
-        val host = uri.host?.lowercase() ?: return false
-        return host == APP_ASSET_HOST || host == GITHUB_PAGES_HOST
-    }
-
-    private fun launchExternal(uri: Uri) {
+    // ---------- câmera do aparelho, em resolução cheia ----------
+    private fun camera(tipo: String) {
+        val video = tipo == "video"
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (_: Exception) {
-            Toast.makeText(this, "Não há um aplicativo disponível para abrir este link.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    // Save a full-resolution photo/video to our own temporary content URI.
-    // The camera app may return RESULT_OK with data == null when EXTRA_OUTPUT is used.
-    private fun launchNativeCamera(kind: String): Boolean {
-        val video = kind == "video"
-        var output: File? = null
-        return try {
-            val directory = File(cacheDir, "right-now-camera").apply { mkdirs() }
-            output = File.createTempFile("right_now_", if (video) ".mp4" else ".jpg", directory)
-            val uri = FileProvider.getUriForFile(this,
-                "${packageName}.fileprovider", output!!)
-            val intent = Intent(if (video) MediaStore.ACTION_VIDEO_CAPTURE
-                else MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            val pasta = File(cacheDir, "why-now-camera").apply { mkdirs() }
+            pasta.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
+            val f = File.createTempFile("why_now_", if (video) ".mp4" else ".jpg", pasta)
+            val u = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            val i = Intent(if (video) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, u)
                 if (video) putExtra(MediaStore.EXTRA_DURATION_LIMIT, 90)
-                clipData = ClipData.newUri(contentResolver, "Right Now", uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "Why Now", u)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             }
-            nativeCameraOutputUri = uri
-            nativeCameraOutputFile = output
-            startActivityForResult(intent, REQUEST_FILE_CHOOSER)
-            true
-        } catch (error: Exception) {
-            android.util.Log.w("Looply", "Camera intent unavailable", error)
-            output?.delete()
-            nativeCameraOutputUri = null
-            nativeCameraOutputFile = null
-            false
+            fotoArquivo = f
+            fotoUri = u
+            startActivityForResult(i, VOLTA_ARQUIVO)
+        } catch (e: Exception) {
+            fotoArquivo?.delete(); fotoArquivo = null; fotoUri = null
+            entregar(null)
+            aviso("Não foi possível abrir a câmera")
         }
     }
 
-    private fun cancelNativeCamera(message: String) {
-        pendingNativeCaptureKind = null
-        nativeCameraOutputFile?.delete()
-        nativeCameraOutputFile = null
-        nativeCameraOutputUri = null
-        fileChooserCallback?.onReceiveValue(null)
-        fileChooserCallback = null
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    private fun entregar(u: Array<Uri>?) { arquivos?.onReceiveValue(u); arquivos = null }
+
+    @Deprecated("Usado para funcionar em todas as versões do Android")
+    override fun onActivityResult(pedido: Int, resultado: Int, dados: Intent?) {
+        super.onActivityResult(pedido, resultado, dados)
+        if (pedido != VOLTA_ARQUIVO) return
+        val u = fotoUri
+        val f = fotoArquivo
+        fotoUri = null
+        fotoArquivo = null
+        if (u != null && f != null) {
+            if (resultado == RESULT_OK && f.length() > 0) return entregar(arrayOf(u))
+            f.delete()
+        }
+        if (resultado != RESULT_OK || dados == null) return entregar(null)
+        val l = linkedSetOf<Uri>()
+        dados.data?.let { l += it }
+        dados.clipData?.let { c -> for (n in 0 until c.itemCount) c.getItemAt(n).uri?.let { l += it } }
+        entregar(l.toTypedArray().takeIf { it.isNotEmpty() })
     }
 
-    private fun authorizeWebMedia(request: PermissionRequest) {
-        if (!request.origin.scheme.equals("https", ignoreCase = true) ||
-            request.origin.host?.lowercase() != GITHUB_PAGES_HOST ||
-            request.origin.port !in listOf(-1, 443) ||
-            !webView.url.orEmpty().startsWith(REMOTE_START_URL)
-        ) {
-            request.deny()
-            return
+    override fun onRequestPermissionsResult(pedido: Int, nomes: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(pedido, nomes, r)
+        val sim = r.isNotEmpty() && r.all { it == PackageManager.PERMISSION_GRANTED }
+        when (pedido) {
+            PEDE_CAMERA -> { val t = tipoCamera; tipoCamera = null; if (sim && t != null) camera(t) else { entregar(null); bloqueada(nomes) } }
+            PEDE_WEB -> { val p = pedidoWeb; pedidoWeb = null; if (sim) p?.grant(p.resources) else { p?.deny(); bloqueada(nomes) } }
+            PEDE_LOCAL -> { val p = pedidoLocal; pedidoLocal = null; p?.second?.invoke(p.first, r.any { it == PackageManager.PERMISSION_GRANTED }, false) }
         }
+    }
 
-        val resources = request.resources.filter {
-            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
-                it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
-        }
-        if (resources.size != request.resources.size || resources.isEmpty()) {
-            request.deny()
-            return
-        }
+    private fun bloqueada(nomes: Array<out String>) {
+        if (nomes.isEmpty() || nomes.any { shouldShowRequestPermissionRationale(it) }) return
+        AlertDialog.Builder(this).setTitle(if (nomes.contains(Manifest.permission.CAMERA)) "Câmera bloqueada" else "Microfone bloqueado")
+            .setNegativeButton("Agora não", null)
+            .setPositiveButton("Liberar") { _, _ -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }.show()
+    }
 
-        val runtimePermissions = buildList {
-            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in resources) add(Manifest.permission.CAMERA)
-            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources) add(Manifest.permission.RECORD_AUDIO)
-        }.distinct()
-
-        if (runtimePermissions.all {
-                checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    // ---------- recados do site: salvar, compartilhar e cor da barra ----------
+    private fun recado(m: JSONObject, volta: JavaScriptReplyProxy) {
+        when (m.optString("t")) {
+            "recebidos" -> { volta.postMessage((recebidos ?: JSONObject().put("t", "recebidos").put("arquivos", JSONArray())).toString()); recebidos = null }
+            // entrou na conta: só agora o Android pergunta sobre as notificações
+            "entrou" -> { if (Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); aparelho() }
+            // conversa aberta: a notificação dela sai da barra
+            "lido" -> getSystemService(NotificationManager::class.java).cancel(LooplyMessagingService.numero(m.optString("c")))
+            "ligacao" -> ligacao(m.optBoolean("on"), m.optString("nome"), m.optBoolean("video"))
+            "barra" -> WindowCompat.getInsetsController(window, raiz).apply {
+                isAppearanceLightStatusBars = !m.optBoolean("escura"); isAppearanceLightNavigationBars = !m.optBoolean("escura")
             }
-        ) {
-            request.grant(resources.toTypedArray())
-            return
-        }
-
-        pendingWebPermission?.deny()
-        pendingWebPermission = request
-        pendingWebResources = resources.toTypedArray()
-        requestPermissions(runtimePermissions.toTypedArray(), REQUEST_WEB_MEDIA)
-    }
-
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQUEST_POST_NOTIFICATIONS
-            )
+            "compartilhar" -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, listOf(m.optString("texto"), m.optString("url")).filter { it.isNotBlank() }.joinToString("\n"))
+            }, null))
+            "inicio" -> { baixandoSaida?.close(); baixando = File.createTempFile("salvar", null, cacheDir); baixandoSaida = FileOutputStream(baixando) }
+            "parte" -> baixandoSaida?.write(Base64.decode(m.getString("d"), Base64.DEFAULT))
+            "fim" -> { baixandoSaida?.close(); baixandoSaida = null; baixando?.let { guardar(it, m.getString("nome"), m.optString("tipo")) }; baixando = null }
         }
     }
 
-    @Deprecated("Deprecated in Android, but retained for API 24 and 25.")
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        when (requestCode) {
-            REQUEST_WEB_MEDIA -> {
-                val request = pendingWebPermission
-                pendingWebPermission = null
-                if (request == null) return
-                if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED } &&
-                    webView.url.orEmpty().startsWith(REMOTE_START_URL) &&
-                    pendingWebResources.isNotEmpty()
-                ) {
-                    request.grant(pendingWebResources)
-                } else {
-                    request.deny()
-                    // Android can permanently deny capture permission after the
-                    // user blocks it. Show a native settings action only then:
-                    // JavaScript cannot grant an Android runtime permission.
-                    if (permissions.withIndex().any { (index, permission) ->
-                            grantResults.getOrNull(index) != PackageManager.PERMISSION_GRANTED &&
-                            (permission == Manifest.permission.RECORD_AUDIO ||
-                                permission == Manifest.permission.CAMERA) &&
-                            !shouldShowRequestPermissionRationale(permission)
-                        }
-                    ) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Permissão necessária")
-                            .setMessage("Ative Microfone ou Câmera nas configurações do Android para usar as chamadas e gravações do Looply.")
-                            .setNegativeButton("Agora não", null)
-                            .setPositiveButton("Abrir configurações") { _, _ ->
-                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:$packageName")))
-                            }
-                            .show()
-                    }
-                }
-                pendingWebResources = emptyArray()
-            }
-            REQUEST_NATIVE_CAMERA -> {
-                val kind = pendingNativeCaptureKind
-                pendingNativeCaptureKind = null
-                if (kind != null && grantResults.isNotEmpty() &&
-                    grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-                    if (!launchNativeCamera(kind))
-                        cancelNativeCamera("Nenhum aplicativo de câmera compatível foi encontrado.")
-                } else {
-                    cancelNativeCamera("Permita o acesso à câmera para fotografar ou gravar.")
-                }
-            }
-            REQUEST_DOWNLOAD_STORAGE -> {
-                val download = pendingDownload
-                pendingDownload = null
-                if (download != null && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
-                    enqueueDownload(download)
-                } else {
-                    Toast.makeText(this, "Permita o acesso para salvar o download.", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    private fun startDownload(url: String, userAgent: String?, disposition: String?, mimeType: String?) {
-        if (!Uri.parse(url).scheme.equals("https", ignoreCase = true)) {
-            Toast.makeText(this, "Por segurança, só é possível baixar arquivos por HTTPS.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val download = PendingDownload(url, userAgent, disposition, mimeType)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            pendingDownload = download
-            requestPermissions(
-                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                REQUEST_DOWNLOAD_STORAGE
-            )
-            return
-        }
-        enqueueDownload(download)
-    }
-
-    private fun enqueueDownload(download: PendingDownload) {
-        val uri = Uri.parse(download.url)
+    private fun guardar(f: File, nome: String, tipo: String) {
+        val limpo = nome.replace(Regex("[^\\w. -]"), "_").takeLast(80)
         try {
-            val request = DownloadManager.Request(uri).apply {
-                val fileName = URLUtil.guessFileName(download.url, download.disposition, download.mimeType)
-                setTitle(fileName)
-                setDescription("Baixando arquivo do Looply")
-                setMimeType(download.mimeType)
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    fileName
-                )
-                allowScanningByMediaScanner()
-                download.userAgent?.let { addRequestHeader("User-Agent", it) }
-                CookieManager.getInstance().getCookie(download.url)?.let { addRequestHeader("Cookie", it) }
-            }
-            getSystemService(DownloadManager::class.java).enqueue(request)
-            Toast.makeText(this, "Download iniciado.", Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, "Não foi possível iniciar o download.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    // Never send the Firebase service-account credentials to the client.
-    // Only the per-device public push destination is passed to our own trusted page;
-    // Neon verifies the authenticated user's identity before accepting registration.
-    private fun syncFirebaseTokenToWeb(url: String?) {
-        if (!url.orEmpty().startsWith(REMOTE_START_URL)) return
-        FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-            if (isFinishing || isDestroyed || !::webView.isInitialized) return@addOnCompleteListener
-            if (!webView.url.orEmpty().startsWith(REMOTE_START_URL)) return@addOnCompleteListener
-            val preferences = getSharedPreferences("looply_android_device", Context.MODE_PRIVATE)
-            val token = (if (task.isSuccessful) task.result else null)
-                ?.takeIf { it.length in 25..4096 }
-                ?: preferences.getString("last_fcm_token", null)?.takeIf { it.length in 25..4096 }
-                ?: return@addOnCompleteListener
-            preferences.edit().putString("last_fcm_token", token).apply()
-            val deviceId = preferences.getString("device_id", null)
-                ?: UUID.randomUUID().toString().also {
-                    preferences.edit().putString("device_id", it).apply()
+            if (Build.VERSION.SDK_INT >= 29) {
+                val (onde, pasta) = when {
+                    tipo.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_PICTURES
+                    tipo.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_MOVIES
+                    else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_DOWNLOADS
                 }
-            val payload = JSONObject().put("deviceId", deviceId).put("token", token)
-            webView.evaluateJavascript(
-                "window.__looplyNativeFcmToken=" + payload.toString() +
-                    ";window.dispatchEvent(new CustomEvent('looply:android-fcm-token',{detail:window.__looplyNativeFcmToken}));", null
-            )
-        }
-    }
-
-    private fun reloadCurrentPage() {
-        if (reloadLocked) return
-        reloadLocked = true
-        mainHandler.postDelayed({ reloadLocked = false }, 1500L)
-        if (!hasInternet()) {
-            showError("Sem conexão com a internet", "Conecte-se à internet e tente novamente.")
-            return
-        }
-        errorPanel.visibility = View.GONE
-        progressBar.visibility = View.VISIBLE
-        webView.stopLoading()
-        if (webView.url.isNullOrBlank()) loadLooply() else webView.reload()
-    }
-
-    private fun loadLooply() {
-        errorPanel.visibility = View.GONE
-        progressBar.visibility = View.VISIBLE
-        webView.loadUrl(REMOTE_START_URL + "index.html")
-    }
-
-    private fun showError(title: String, message: String) {
-        errorTitle.text = title
-        errorMessage.text = message
-        errorPanel.visibility = View.VISIBLE
-        progressBar.visibility = View.GONE
-    }
-
-    private fun hasInternet(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    private fun unregisterNetworkCallback() {
-        if (!networkCallbackRegistered) return
-        try {
-            connectivityManager.unregisterNetworkCallback(networkCallback)
-        } catch (_: Exception) {
-        } finally {
-            networkCallbackRegistered = false
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_FILE_CHOOSER) return
-        val callback = fileChooserCallback ?: return
-        // Clear the callback before delivery so this chooser can never complete twice.
-        fileChooserCallback = null
-
-        val capturedUri = nativeCameraOutputUri
-        val capturedFile = nativeCameraOutputFile
-        nativeCameraOutputUri = null
-        nativeCameraOutputFile = null
-        val cameraResult = if (resultCode == RESULT_OK &&
-            capturedUri != null && capturedFile?.length()?.let { it > 0L } == true) {
-            arrayOf(capturedUri)
-        } else null
-
-        val selectedUris = if (cameraResult != null) {
-            cameraResult
-        } else if (resultCode == RESULT_OK && data != null) {
-            // Prefer WebView's documented parser, then merge the common provider result
-            // forms as a compatibility fallback for OEM file pickers and Photo Picker.
-            val uris = linkedSetOf<Uri>()
-            try {
-                FileChooserParams.parseResult(resultCode, data)?.forEach { uri -> uris.add(uri) }
-            } catch (_: Exception) {
-                // Some vendor pickers return a URI form that the WebView parser does not handle.
+                val u = contentResolver.insert(onde, ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, limpo)
+                    if (tipo.isNotBlank()) put(MediaStore.MediaColumns.MIME_TYPE, tipo)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$pasta/Looply")
+                }) ?: throw IllegalStateException()
+                contentResolver.openOutputStream(u)!!.use { s -> f.inputStream().use { it.copyTo(s) } }
+            } else {
+                val d = File(getExternalFilesDir(null), "Looply").apply { mkdirs() }
+                f.copyTo(File(d, limpo), true)
             }
-            data.data?.let { uris.add(it) }
-            data.clipData?.let { clip ->
-                for (index in 0 until clip.itemCount) {
-                    clip.getItemAt(index).uri?.let { uris.add(it) }
-                }
+        } finally { f.delete() }
+    }
+
+    private fun margens() = web.evaluateJavascript(
+        "(function(s){s.setProperty('--st','${topo}px');s.setProperty('--sb','${base}px')})(document.documentElement.style)", null)
+
+    private fun fora(u: Uri) { try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) { aviso("Nenhum aplicativo abre este link") } }
+    private fun tem(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    private fun aviso(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+
+    // ---------- notificações ----------
+    /** O endereço deste aparelho para as notificações vai para a página, que o registra na conta de quem entrou. */
+    private fun aparelho() {
+        if (!web.url.orEmpty().startsWith(INICIO)) return
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { t ->
+            if (isFinishing || isDestroyed) return@addOnCompleteListener
+            val p = getSharedPreferences(APARELHO, MODE_PRIVATE)
+            val token = (if (t.isSuccessful) t.result else null)?.takeIf { it.length in 25..4096 } ?: p.getString("last_fcm_token", null)?.takeIf { it.length in 25..4096 } ?: return@addOnCompleteListener
+            val id = p.getString("device_id", null) ?: UUID.randomUUID().toString()
+            p.edit().putString("last_fcm_token", token).putString("device_id", id).apply()
+            val d = JSONObject().put("deviceId", id).put("token", token)
+            web.evaluateJavascript("window.__looplyNativeFcmToken=$d;dispatchEvent(new CustomEvent('looply:android-fcm-token',{detail:window.__looplyNativeFcmToken}))", null)
+        }
+    }
+
+    /** Chegou um aviso com o aplicativo aberto: a própria tela mostra, sem repetir na barra do Android. */
+    fun novidade() = runOnUiThread { if (!isFinishing) web.evaluateJavascript("dispatchEvent(new Event('looply:push'))", null) }
+
+    // ---------- chamada em andamento: tela acesa e som mesmo com o aplicativo em segundo plano ----------
+    private fun ligacao(on: Boolean, nome: String, video: Boolean) {
+        emLigacao = on
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val i = Intent(this, LigacaoService::class.java).putExtra("nome", nome.take(64)).putExtra("video", video)
+        try { if (on && tem(Manifest.permission.RECORD_AUDIO)) androidx.core.content.ContextCompat.startForegroundService(this, i) else if (!on) stopService(i) } catch (_: Exception) {}
+    }
+
+    // sem internet, a tela espera e continua sozinha quando a conexão volta
+    private fun semConexao() {
+        if (semRede || isFinishing) return
+        semRede = true
+        web.visibility = View.INVISIBLE
+        espera.visibility = View.VISIBLE
+        tentar.visibility = View.VISIBLE
+        val rede = getSystemService(ConnectivityManager::class.java)
+        esperaRede = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
+                if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) runOnUiThread { deNovo() }
             }
-            uris.toTypedArray().takeIf { it.isNotEmpty() }
-        } else {
-            null
         }
-
-        if (capturedFile != null && cameraResult == null) capturedFile.delete()
-        if (resultCode == RESULT_OK && selectedUris.isNullOrEmpty()) {
-            Toast.makeText(
-                this,
-                "O seletor não retornou o arquivo. Abra Arquivos e tente selecionar novamente.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-        callback.onReceiveValue(selectedUris)
+        espera.postDelayed({ if (semRede) esperaRede?.let { try { rede.registerDefaultNetworkCallback(it) } catch (_: Exception) {} } }, 1500)
+    }
+    private fun deNovo() {
+        if (!semRede) return
+        semRede = false
+        tentar.visibility = View.INVISIBLE
+        esperaRede?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        esperaRede = null
+        web.loadUrl(INICIO)
     }
 
-    override fun onDestroy() {
-        ++navigationSequence
-        mainHandler.removeCallbacksAndMessages(null)
-        unregisterNetworkCallback()
-        fileChooserCallback?.onReceiveValue(null)
-        fileChooserCallback = null
-        nativeCameraOutputFile?.delete()
-        nativeCameraOutputFile = null
-        nativeCameraOutputUri = null
-        pendingNativeCaptureKind = null
-        pendingDownload = null
-        pendingWebPermission?.deny()
-        pendingWebPermission = null
-        pendingWebResources = emptyArray()
-        if (Build.VERSION.SDK_INT >= 33) {
-            backInvokedCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
-            backInvokedCallback = null
-        }
-        if (::webView.isInitialized) {
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.stopLoading()
-            webView.destroy()
-        }
-        super.onDestroy()
+    private fun voltar() {
+        if (cheia != null) web.webChromeClient?.onHideCustomView()
+        else if (web.canGoBack()) web.goBack()
+        else moveTaskToBack(true)
     }
+    @Deprecated("Usado antes do Android 13")
+    override fun onBackPressed() = voltar()
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    override fun onSaveInstanceState(s: Bundle) { super.onSaveInstanceState(s); web.saveState(s) }
+    override fun onResume() { super.onResume(); web.onResume(); visivel = true; atual = WeakReference(this); aparelho() }
+    override fun onPause() { visivel = false; if (!emLigacao) web.onPause(); super.onPause() }
+    override fun onDestroy() { esperaRede?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }; if (emLigacao) stopService(Intent(this, LigacaoService::class.java)); entregar(null); raiz.removeAllViews(); web.destroy(); super.onDestroy() }
 
     companion object {
-        private const val APP_ASSET_HOST = "appassets.androidplatform.net"
-        private const val GITHUB_PAGES_HOST = "soumoiss.github.io"
-        private const val REMOTE_START_URL = "https://soumoiss.github.io/Looply/"
-        private const val REQUEST_FILE_CHOOSER = 701
-        private const val REQUEST_WEB_MEDIA = 702
-        private const val REQUEST_DOWNLOAD_STORAGE = 703
-        private const val REQUEST_POST_NOTIFICATIONS = 704
-        private const val REQUEST_NATIVE_CAMERA = 705
+        const val ORIGEM = "https://soumoiss.github.io"
+        const val INICIO = "$ORIGEM/Looply/"
+        const val ROTA = "looply_route"
+        const val APARELHO = "looply_android_device"
+        private const val ID = "[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+        private val ROTAS = Regex("""#/(?:c/$ID(?:/(?:atende|recusa))?|carta/$ID|dedicatoria/$ID|agora(?:/$ID)?|p/$ID|chat|cartas|musica|galeria|atividade)""")
+        @Volatile var visivel = false
+        var atual: WeakReference<MainActivity>? = null
+        const val VOLTA_ARQUIVO = 1
+        const val PEDE_CAMERA = 2
+        const val PEDE_WEB = 3
+        const val PEDE_LOCAL = 4
+        const val PEDE_AVISOS = 5
     }
 }

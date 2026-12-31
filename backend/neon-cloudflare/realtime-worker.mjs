@@ -1,6 +1,7 @@
 // Looply ORIGINAL — authenticated Cloudflare real-time staging.
 // Neon PG17 stores authoritative data; this Worker relays ephemeral events only.
 // One-time tickets are never placed in URLs or readable client-side storage.
+import { DurableObject } from "cloudflare:workers";
 import readGateway from "./worker.mjs";
 
 const AUTH_API = "https://ep-fancy-smoke-b7d6t1s6.apirest.c-13.us-east-1.aws.neon.tech/neondb/rest/v1";
@@ -41,26 +42,29 @@ async function neonFetch(api, path, jwt, { method = "GET", body } = {}) {
     ...(body ? { body: JSON.stringify(body) } : {})
   });
 }
-async function authorizedConversation(jwt, conversationId, env) {
-  const api = apiUrl(env);
-  // Auth identity is derived solely from a Neon-validated bearer token.
-  const identity = await neonFetch(api,
-    "v3_self_profile?select=id&limit=2", jwt);
+// Auth identity is derived solely from a Neon-validated bearer token.
+async function authorizedMember(jwt, env) {
+  const identity = await neonFetch(apiUrl(env), "v3_self_profile?select=id&limit=2", jwt);
   if (!identity.ok) return null;
   const profiles = await identity.json();
-  if (!Array.isArray(profiles) || profiles.length !== 1 || !UUID.test(profiles[0]?.id || "")) return null;
+  return Array.isArray(profiles) && profiles.length === 1 && UUID.test(profiles[0]?.id || "") ? profiles[0].id : null;
+}
+async function authorizedConversation(jwt, conversationId, env) {
+  const api = apiUrl(env), userId = await authorizedMember(jwt, env);
+  if (!userId) return null;
   // SECURITY DEFINER RPC checks the session identity and membership; never trust user IDs from the browser.
   const membership = await neonFetch(api, "rpc/v3_is_conversation_member", jwt, {
     method: "POST", body: { p_conversation_id: conversationId }
   });
   if (!membership.ok || await membership.text() !== "true") return null;
-  return profiles[0].id;
+  return userId;
 }
 
 export default {
   async fetch(request, env = {}, ctx) {
     const url = new URL(request.url);
-    if (url.pathname !== "/api/realtime-ticket" && url.pathname !== "/api/realtime") {
+    const hub = url.pathname === "/api/hub-ticket" || url.pathname === "/api/hub";
+    if (!hub && url.pathname !== "/api/realtime-ticket" && url.pathname !== "/api/realtime") {
       return readGateway.fetch(request, env, ctx);
     }
     const origin = cors(request, env);
@@ -77,11 +81,19 @@ export default {
     const conversationId = url.pathname === "/api/realtime"
       ? url.searchParams.get("conversation_id")
       : null;
-    if (url.pathname === "/api/realtime-ticket") {
+    if (url.pathname === "/api/realtime-ticket" || url.pathname === "/api/hub-ticket") {
       if (request.method !== "POST") return respond({ error: "method_not_allowed" }, 405, origin);
       const bearer = request.headers.get("authorization") || "";
       if (!/^Bearer [A-Za-z0-9._~-]{10,8090}$/.test(bearer)) {
         return respond({ error: "authentication_required" }, 401, origin);
+      }
+      // Linha direta: um só canal por pessoa, que avisa que há novidade e nunca leva conteúdo.
+      if (hub) {
+        let member;
+        try { member = await authorizedMember(bearer.slice(7), env); }
+        catch { return respond({ error: "backend_unavailable" }, 503, origin); }
+        if (!member) return respond({ error: "forbidden" }, 403, origin);
+        return respond({ ticket: await env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName("hub")).issueTicket(member, true), expires_in: 30 }, 200, origin);
       }
       let body;
       try {
@@ -97,7 +109,7 @@ export default {
       const ticket = await stub.issueTicket(userId);
       return respond({ ticket, expires_in: 30 }, 200, origin);
     }
-    if (request.method !== "GET" || !UUID.test(conversationId || "")) {
+    if (request.method !== "GET" || !hub && !UUID.test(conversationId || "")) {
       return respond({ error: "invalid_request" }, 400, origin);
     }
     if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
@@ -106,7 +118,7 @@ export default {
     const protocol = (request.headers.get("sec-websocket-protocol") || "").trim();
     const matched = TICKET.exec(protocol);
     if (!matched) return respond({ error: "ticket_required" }, 401, origin);
-    const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName("conversation:" + conversationId));
+    const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName(hub ? "hub" : "conversation:" + conversationId));
     // HTTP semantics are required to tunnel WebSocket response through a Durable Object.
     return stub.fetch(new Request("https://internal.looply/upgrade", {
       headers: { upgrade: "websocket", "sec-websocket-protocol": protocol }
@@ -115,19 +127,24 @@ export default {
 };
 
 // Authenticated, room-scoped ephemeral fanout. No old chat media are restored.
-export class LooplyConversationRoom {
+const ASSUNTOS = new Set(["chat", "avisos", "cartas", "feed", "agora", "galeria", "musica", "jogos", "geral", "liga"]);
+export class LooplyConversationRoom extends DurableObject {
   constructor(ctx, env) {
+    super(ctx, env);
     this.ctx = ctx;
     this.env = env;
+    this.ritmo = new Map();
+    // "ping" é respondido sem acordar o objeto: a linha fica aberta sem gastar tempo de uso.
+    try { ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")); } catch { /* ambiente sem essa opção */ }
   }
 
-  async issueTicket(userId) {
+  async issueTicket(userId, hub = false) {
     if (!UUID.test(userId)) throw new Error("invalid_user");
     const bytes = new Uint8Array(32);
     crypto.getRandomValues(bytes);
     const secret = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
     // Storage survives hibernation. Use a one-time ticket with strict TTL.
-    this.ctx.storage.kv.put("ticket:" + secret, { userId, until: Date.now() + 30000 });
+    this.ctx.storage.kv.put("ticket:" + secret, { userId, hub: hub === true, until: Date.now() + 30000 });
     return secret;
   }
 
@@ -151,9 +168,9 @@ export class LooplyConversationRoom {
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId: ticket.userId, connectedAt: Date.now() });
+    server.serializeAttachment({ userId: ticket.userId, connectedAt: Date.now(), ...(ticket.hub ? { hub: true } : {}) });
     server.send(JSON.stringify({ type: "connected", user_id: ticket.userId }));
-    this.broadcast({ type: "presence", user_id: ticket.userId, online: true }, server);
+    if (!ticket.hub) this.broadcast({ type: "presence", user_id: ticket.userId, online: true }, server);
     return new Response(null, {
       status: 101, webSocket: client,
       headers: { "sec-websocket-protocol": protocol }
@@ -175,6 +192,7 @@ export class LooplyConversationRoom {
     }
     const attach = ws.deserializeAttachment();
     if (!UUID.test(attach?.userId || "")) { ws.close(1008, "unauthorized"); return; }
+    if (attach.hub) return this.hubMessage(ws, attach, message);
     // Periodic reconnect is required to reauthorize membership, minimizing stale access.
     if (Date.now() - attach.connectedAt > 5 * 60 * 1000) {
       ws.close(1000, "reauthorize"); return;
@@ -189,7 +207,7 @@ export class LooplyConversationRoom {
       this.broadcast({ type: "invalidate", user_id: attach.userId }, ws);
     } else if (payload.type === "signal") {
       // WebRTC signaling only; no SDP persistence in the Worker.
-      if (!["offer", "answer", "candidate", "hangup", "decline", "failed"].includes(payload.signal_type)) return;
+      if (!["ring", "offer", "answer", "candidate", "hangup", "decline", "failed"].includes(payload.signal_type)) return;
       if (typeof payload.value !== "string" || payload.value.length > 12000) return;
       this.broadcast({
         type: "signal", signal_type: payload.signal_type,
@@ -206,11 +224,36 @@ export class LooplyConversationRoom {
     }
   }
 
+  // Repassa só "mudou tal assunto" e "está digitando". Quem recebe busca o conteúdo no banco, com as próprias permissões.
+  hubMessage(ws, attach, message) {
+    if (message === "ping") { ws.send("pong"); return; }
+    if (Date.now() - attach.connectedAt > 30 * 60 * 1000) { ws.close(1000, "reauthorize"); return; }
+    const agora = Date.now(), r = this.ritmo.get(ws) || { desde: agora, n: 0 };
+    if (agora - r.desde > 10000) { r.desde = agora; r.n = 0; }
+    r.n++; this.ritmo.set(ws, r); if (r.n > 60) return;
+    let m; try { m = JSON.parse(message); } catch { return; }
+    if (!m || typeof m !== "object") return;
+    const c = UUID.test(m.c || "") ? m.c : null, para = c && Array.isArray(m.to) ? new Set(m.to.slice(0, 260).filter(x => typeof x === "string" && UUID.test(x))) : null;
+    let sai = null;
+    if (m.type === "pulse") { const g = [...new Set(Array.isArray(m.g) ? m.g.filter(x => ASSUNTOS.has(x)) : [])]; if (g.length) sai = { type: "pulse", g, ...(para ? { c } : {}) }; }
+    else if (m.type === "typing" && para) { para.delete(attach.userId); sai = { type: "typing", c, on: m.on === true, user_id: attach.userId }; }
+    if (!sai) return;
+    const dados = JSON.stringify(sai);
+    for (const outro of this.ctx.getWebSockets()) {
+      if (outro === ws) continue;
+      try { const a = outro.deserializeAttachment(); if (!a?.hub || para && !para.has(a.userId)) continue; outro.send(dados); } catch { /* já saiu */ }
+    }
+  }
+
   async webSocketClose(ws) {
+    this.ritmo.delete(ws);
+    if (ws.deserializeAttachment()?.hub) return;
     const user = ws.deserializeAttachment()?.userId;
     if (user) this.broadcast({ type: "presence", user_id: user, online: false }, ws);
   }
   async webSocketError(ws) {
+    this.ritmo.delete(ws);
+    if (ws.deserializeAttachment()?.hub) return;
     const user = ws.deserializeAttachment()?.userId;
     if (user) this.broadcast({ type: "presence", user_id: user, online: false }, ws);
   }

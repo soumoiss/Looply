@@ -1,158 +1,100 @@
 package com.soumoiss.looply
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
-import androidx.core.graphics.drawable.IconCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
+/** Avisos do Looply: aparecem na hora, sem depender da página, de imagem baixada nem de outro pedido à internet. */
 class LooplyMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        if (token.length in 25..4096) {
-            getSharedPreferences("looply_android_device", MODE_PRIVATE).edit()
-                .putString("last_fcm_token", token).apply()
-        }
+        if (token.length in 25..4096) getSharedPreferences(MainActivity.APARELHO, MODE_PRIVATE).edit().putString("last_fcm_token", token).apply()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // Android must display a notification immediately: never wait for
-        // a WebView, polling loop, image download, or secondary HTTP request.
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) return
-
         val data = message.data
+        // com o Looply aberto, a própria tela mostra o aviso ou a chamada
+        if (MainActivity.visivel) { MainActivity.atual?.get()?.novidade(); return }
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val kind = data["kind"] ?: "activity"
-        val uuid = Regex("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")
-        fun id(key: String): String? = data[key]?.takeIf { uuid.matches(it) }
-        val conversationId = id("conversationId")
-        val resourceId = id("resourceId")
-        val route = when (kind) {
-            "call", "message", "voice", "chat" ->
-                conversationId?.let { "conversa.html?id=$it" } ?: "chat.html"
-            "letter", "carta" ->
-                (id("letterId") ?: resourceId)?.let { "cartas.html?letterId=$it" } ?: "cartas.html"
-            "music", "dedication", "dedicatoria" ->
-                (id("dedicationId") ?: resourceId)?.let { "musicas.html#dedication-$it" } ?: "musicas.html"
-            "story", "mention" ->
-                (id("storyId") ?: resourceId)?.let { "home.html?storyId=$it#stories" } ?: "home.html#stories"
-            "post", "reel", "like", "comment" ->
-                resourceId?.let { "home.html#post-$it" } ?: "home.html"
-            "gallery" -> "galeria.html"
-            else -> "notificacoes.html"
+        fun id(k: String): String? = data[k]?.takeIf { UUID.matches(it) }
+        val conversa = id("conversationId")
+        val alvo = id("resourceId")
+        val m = getSystemService(NotificationManager::class.java)
+        if (kind == "call" && conversa != null) return chamada(data, conversa, m)
+        val rota = when (kind) {
+            "message", "voice", "chat", "call" -> conversa?.let { "#/c/$it" } ?: "#/chat"
+            "letter", "carta" -> (id("letterId") ?: alvo)?.let { "#/carta/$it" } ?: "#/cartas"
+            "music", "dedication", "dedicatoria" -> (id("dedicationId") ?: alvo)?.let { "#/dedicatoria/$it" } ?: "#/musica"
+            "story", "mention" -> (id("storyId") ?: alvo)?.let { "#/agora/$it" } ?: "#/agora"
+            "post", "reel", "like", "comment" -> alvo?.let { "#/p/$it" } ?: "#/atividade"
+            "gallery" -> "#/galeria"
+            else -> "#/atividade"
         }
-        val manager = getSystemService(NotificationManager::class.java)
-        if (kind == "call" && conversationId != null) {
-            showIncomingCall(data, conversationId, manager)
-            return
-        }
-        val intent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            putExtra("looply_route", route)
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pending = PendingIntent.getActivity(this, route.hashCode(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val isChat=kind in setOf("message","voice","chat")
-        val channelId = if (isChat) "looply_messages_v2" else "looply_activity"
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel=NotificationChannel(channelId,
-                if (isChat) "Mensagens recebidas" else "Atividade Looply",
-                if (isChat) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT)
-            channel.description=if (isChat) "Mensagens com nome, prévia e foto do remetente" else "Atividades do Looply"
-            manager.createNotificationChannel(channel)
-        }
-        val sender=data["title"]?.trim()?.take(70)?.ifBlank { "Looply" } ?: "Looply"
-        val body=data["body"]?.trim()?.take(250)?.ifBlank { "Nova atividade" } ?: "Nova atividade"
-        val avatar=if (isChat) ChatAvatarCache.load(this,data["actorId"]) else null
-        val builder=NotificationCompat.Builder(this,channelId)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(sender).setContentText(body)
-            .setContentIntent(pending).setAutoCancel(true)
-            .setPriority(if (isChat) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+        val chat = kind in setOf("message", "voice", "chat")
+        val canal = if (chat) "looply_messages_v2" else "looply_activity"
+        if (Build.VERSION.SDK_INT >= 26) m.createNotificationChannel(
+            NotificationChannel(canal, if (chat) "Conversas" else "Atividade", if (chat) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
+        val numero = if (chat && conversa != null) numero(conversa) else (message.messageId ?: (System.currentTimeMillis().toString() + rota)).hashCode()
+        val quem = data["title"]?.trim()?.take(70)?.ifBlank { null } ?: "Looply"
+        val texto = data["body"]?.trim()?.take(250)?.ifBlank { null } ?: "Novidade"
+        val n = NotificationCompat.Builder(this, canal).setSmallIcon(R.drawable.aviso).setColor(getColor(R.color.tinta))
+            .setContentTitle(quem).setContentText(texto).setContentIntent(abrir(rota)).setAutoCancel(true)
+            .setPriority(if (chat) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-        if(isChat){
-            val person=Person.Builder().setName(sender)
-            if(avatar!=null){
-                builder.setLargeIcon(avatar)
-                person.setIcon(IconCompat.createWithBitmap(avatar))
-            }
-            builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .setStyle(NotificationCompat.MessagingStyle(Person.Builder().setName("Você").build())
-                    .addMessage(body,System.currentTimeMillis(),person.build()))
-                .addAction(R.drawable.ic_launcher_monochrome,"Responder",pending)
-        }else builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        val notification=builder.build()
-        manager.notify((message.messageId ?: (System.currentTimeMillis().toString()+route)).hashCode(),
-            notification)
+        val foto = ChatAvatarCache.load(this, data["actorId"])
+        if (chat) {
+            // as mensagens da mesma conversa ficam juntas numa notificação só
+            val pessoa = Person.Builder().setName(quem).apply { foto?.let { setIcon(IconCompat.createWithBitmap(it)) } }.build()
+            val antes: Notification? = m.activeNotifications.firstOrNull { it.id == numero }?.notification
+            val estilo = antes?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) } ?: NotificationCompat.MessagingStyle(Person.Builder().setName("Você").build())
+            n.setCategory(NotificationCompat.CATEGORY_MESSAGE).setStyle(estilo.addMessage(texto, System.currentTimeMillis(), pessoa))
+        } else n.setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+        foto?.let { n.setLargeIcon(it) }
+        m.notify(numero, n.build())
     }
 
-    private fun showIncomingCall(data: Map<String,String>, conversationId: String,
-                                 manager: NotificationManager) {
-        val name = (data["callerName"] ?: "Contato").trim().take(64).ifBlank { "Contato" }
-        val mode = if (data["callMode"] == "video") "video" else "audio"
-        val title = if (mode == "video") "Chamada de vídeo" else "Chamada de voz"
-        // Prevent an exported launcher intent from forging a native accept
-        // or decline for a conversation that did not actually ring.
-        getSharedPreferences("looply_android_device", MODE_PRIVATE).edit()
-            .putString("pending_incoming_call",conversationId)
-            .putLong("pending_incoming_call_at",System.currentTimeMillis()).apply()
-        val notificationId = conversationId.hashCode()
-        val channelId = "looply_calls_v2"
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(channelId,"Chamadas recebidas",
-                NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Chamadas de voz e vídeo recebidas no Looply"
-                enableVibration(true)
-                setSound(android.provider.Settings.System.DEFAULT_RINGTONE_URI,
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
-            }
-            manager.createNotificationChannel(channel)
-        }
-        fun actionIntent(action: String): PendingIntent {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                this.action = "com.looply.app.CALL_" + action.uppercase()
-                putExtra("looply_route",
-                    "conversa.html?id=$conversationId&nativeCallAction=$action")
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            return PendingIntent.getActivity(this,
-                (conversationId + action).hashCode(),intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-        val answer = actionIntent("accept")
-        val decline = actionIntent("decline")
-        val fullScreen = PendingIntent.getActivity(this,
-            (conversationId + "full").hashCode(),
-            Intent(this, IncomingCallActivity::class.java).apply {
-                putExtra("conversationId",conversationId)
-                putExtra("callerName",name)
-                putExtra("callMode",mode)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            },PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val person = Person.Builder().setName(name).setImportant(true).build()
-        val builder = NotificationCompat.Builder(this,channelId)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(name)
-            .setContentText(name + " está ligando por " +
-                if (mode == "video") "vídeo" else "voz")
-            .setContentIntent(fullScreen)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setTimeoutAfter(30000L)
-            .setFullScreenIntent(fullScreen,true)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(person,decline,answer))
-        manager.notify(notificationId,builder.build())
+    private fun abrir(rota: String, acao: String = Intent.ACTION_VIEW): PendingIntent = PendingIntent.getActivity(this, (rota + acao).hashCode(),
+        Intent(this, MainActivity::class.java).apply { action = acao; putExtra(MainActivity.ROTA, rota); addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    private fun chamada(data: Map<String, String>, conversa: String, m: NotificationManager) {
+        val nome = (data["callerName"] ?: "Contato").trim().take(64).ifBlank { "Contato" }
+        val video = data["callMode"] == "video"
+        // só uma chamada que tocou aqui pode ser atendida ou recusada pela notificação
+        getSharedPreferences(MainActivity.APARELHO, MODE_PRIVATE).edit().putString("pending_incoming_call", conversa).putLong("pending_incoming_call_at", System.currentTimeMillis()).apply()
+        val canal = "looply_calls_v2"
+        if (Build.VERSION.SDK_INT >= 26) m.createNotificationChannel(NotificationChannel(canal, "Chamadas", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true)
+            setSound(Settings.System.DEFAULT_RINGTONE_URI, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build())
+        })
+        val foto = ChatAvatarCache.load(this, data["actorId"])
+        val tela = PendingIntent.getActivity(this, (conversa + "full").hashCode(), Intent(this, IncomingCallActivity::class.java).apply {
+            putExtra("conversationId", conversa); putExtra("callerName", nome); putExtra("video", video); putExtra("actorId", data["actorId"])
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pessoa = Person.Builder().setName(nome).setImportant(true).apply { foto?.let { setIcon(IconCompat.createWithBitmap(it)) } }.build()
+        m.notify(conversa.hashCode(), NotificationCompat.Builder(this, canal).setSmallIcon(R.drawable.aviso).setColor(getColor(R.color.tinta))
+            .setContentTitle(nome).setContentText(if (video) "Chamada de vídeo" else "Chamada de voz").setContentIntent(tela)
+            .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true).setTimeoutAfter(30_000L).setFullScreenIntent(tela, true)
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(pessoa, abrir("#/c/$conversa/recusa", "com.looply.app.CALL_DECLINE"), abrir("#/c/$conversa/atende", "com.looply.app.CALL_ACCEPT"))).build())
+    }
+
+    companion object {
+        private val UUID = Regex("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+        fun numero(conversa: String) = ("chat$conversa").hashCode()
     }
 }

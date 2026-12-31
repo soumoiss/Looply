@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="288dp" android:height="288dp" android:viewportWidth="100" android:viewportHeight="100">
+    <group android:pivotX="50" android:pivotY="50" android:scaleX="0.6" android:scaleY="0.6">
+        <group android:name="giro" android:pivotX="50" android:pivotY="50">
+            <path android:pathData="M50,4a46,46 0 1,1 0,92a46,46 0 1,1 0,-92z" android:strokeColor="#FFFFFF" android:strokeWidth="8" />
+            <path android:pathData="M74,50A24,24 0 0 1 50,74" android:strokeColor="#FFFFFF" android:strokeAlpha="0.4" android:strokeWidth="5" android:strokeLineCap="round" />
+            <path android:pathData="M50,26A24,24 0 0 1 74,50" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" />
+        </group>
+    </group>
+</vector>

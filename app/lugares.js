@@ -1,0 +1,21 @@
+// Lugares: busca, onde estou e prévia no mapa. Serve ao Why Now e às conversas.
+import { S, $, h, ic, sheet, toast } from "./core.js";
+const BUSCA = "https://photon.komoot.io/api/", INVERSO = "https://nominatim.openstreetmap.org/reverse";
+const nomeDe = p => p.name || [p.street, p.housenumber].filter(Boolean).join(", "), resto = (p, n) => [p.street !== n && p.name ? p.street : "", p.district, p.city, p.state, p.country].filter((x, j, a) => x && x !== n && a.indexOf(x) === j).slice(0, 3).join(", ");
+export const ondeEstou = () => new Promise((ok, erro) => { if (!navigator.geolocation) return erro(Error("Sem localização")); navigator.geolocation.getCurrentPosition(p => { S.onde = [p.coords.latitude, p.coords.longitude]; ok(S.onde); }, () => erro(Error("Localização bloqueada")), { timeout: 12000, maximumAge: 6e5, enableHighAccuracy: true }); });
+// devolve { n, s, lat, lon } ou null; quem só digita recebe { n }
+export const escolherLugar = (o = {}) => new Promise(done => {
+  let q = "", l = null, k = 0, espera = false, out = null; const fecha = v => { out = v; s.close(); };
+  const s = sheet("", { title: o.title || "Lugar", full: true, cls: o.cls || "", onClose: () => done(out), acts: {
+    q: (v, e) => { q = e.value; const n = ++k; l = null; d(); if (q.trim().length < 2) return; setTimeout(async () => { if (n !== k) return; try { const r = await (await fetch(`${BUSCA}?limit=14&q=${encodeURIComponent(q.trim())}${S.onde ? `&lat=${S.onde[0]}&lon=${S.onde[1]}` : ""}`)).json(), v = new Set(); if (n === k) l = r.features.map(f => { const x = nomeDe(f.properties); return { n: x, s: resto(f.properties, x), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] }; }).filter(x => x.n && !v.has(x.n + x.s) && v.add(x.n + x.s)); } catch { if (n === k) l = []; } if (n === k) d(); }, 360); },
+    usa: i => fecha(l[Number(i)]), digita: () => fecha({ n: q.trim() }),
+    aqui: async () => { espera = true; d(); try { const [lat, lon] = await ondeEstou(); let a = {}; try { a = (await (await fetch(`${INVERSO}?format=jsonv2&zoom=17&accept-language=pt-BR&lat=${lat}&lon=${lon}`)).json()).address || {}; } catch {} const c = a.city || a.town || a.village || a.municipality; if (o.exato) return fecha({ n: [a.road, a.suburb || a.neighbourhood, c].filter(Boolean).slice(0, 2).join(", ") || "Minha localização", s: a.state || "", lat, lon }); l = [...new Set([a.road, a.suburb || a.neighbourhood, c, a.state].filter(Boolean))].map(x => ({ n: x, s: x === c ? a.state || "" : c || "", lat, lon })); if (!l.length) l = [{ n: "Aqui", s: "", lat, lon }]; } catch (e) { toast(e.message, "location"); } espera = false; d(); } } });
+  const d = () => s.paint(h`<div class="mu-b"><label class="search">${ic("search")}<input type="search" placeholder="Nome ou endereço" data-i="q" aria-label="Buscar lugar"></label></div><div class="rows"><button class="row" data-a="aqui"><span class="tile" style="--c:#0a84ff">${ic("location_fill")}</span><b class="t">${o.exato ? "Enviar minha localização" : "Onde estou"}</b></button>${q.trim() ? h`<button class="row" data-a="digita"><span class="tile" style="--c:#8e8e93">${ic("textformat")}</span><span class="t"><b>${q.trim()}</b></span></button>` : ""}</div>${l?.length ? h`<div class="rows">${l.map((x, i) => h`<button class="row" data-a="usa:${i}">${ic("location")}<span class="t"><b>${x.n}</b><small>${x.s}</small></span></button>`)}</div>` : ""}${espera || q.trim().length > 1 && l === null ? h`<div class="spin"></div>` : ""}`);
+  d(); setTimeout(() => $("input", s.body)?.focus(), 340);
+});
+// quatro quadros do OpenStreetMap centralizados no ponto
+export function mapa(lat, lon, z = 15) {
+  const n = 2 ** z, x = (lon + 180) / 360 * n, r = lat * Math.PI / 180, y = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n, x0 = Math.floor(x - .5), y0 = Math.floor(y - .5);
+  return h`<span class="mapa" style="--mx:${-(x - x0) * 256}px;--my:${-(y - y0) * 256}px"><span>${[0, 1].map(j => [0, 1].map(i => h`<img alt="" loading="lazy" src="https://tile.openstreetmap.org/${z}/${x0 + i}/${y0 + j}.png">`))}</span><i>${ic("location_fill")}</i><small>© OpenStreetMap</small></span>`;
+}
+export const mapaUrl = (rotulo, lat, lon) => "https://www.google.com/maps/search/?api=1&query=" + (lat ? lat + "," + lon : encodeURIComponent(rotulo));
