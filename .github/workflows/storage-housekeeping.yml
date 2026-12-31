@@ -3,12 +3,6 @@
 name: Deploy Looply storage housekeeping
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/neon-storage-gc/**'
-      - 'migration/20261031_storage_gc_queue.sql'
-      - '.github/workflows/storage-housekeeping.yml'
 permissions:
   contents: read
 concurrency:

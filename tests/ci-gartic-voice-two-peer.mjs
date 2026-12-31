@@ -21,7 +21,7 @@ try{
   page.on("console",msg=>{if(["error","warning"].includes(msg.type()))console.error("[peer "+i+"] "+msg.text());});
   await page.route("**/src/*.js*",async route=>{
    const name=new URL(route.request().url()).pathname.split("/").at(-1);
-   if(!["chat-gartic.js","gartic-paint.js","gartic-viewport.js"].includes(name))return route.abort();
+   if(!["chat-gartic.js","gartic-paint.js","gartic-viewport.js","neon-activity.js"].includes(name))return route.abort();
    const body=await readFile(new URL("../src/"+name,import.meta.url),"utf8");
    return route.fulfill({status:200,contentType:"text/javascript",body});
   });
