@@ -1,11 +1,5 @@
 name: Deploy Looply Android FCM (manual and protected)
 on:
-  push:
-    branches: [main]
-    paths:
-      - "backend/cloudflare/android-push-worker.mjs"
-      - "backend/cloudflare/wrangler.android-push.toml"
-      - ".github/workflows/android-fcm-deploy.yml"
   workflow_dispatch:
 
 permissions:
