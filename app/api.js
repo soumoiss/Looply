@@ -3,7 +3,8 @@ import { createClient, SupabaseAuthAdapter } from "./servidor.js";
 import { S, setSigner, uid, wait, avisaTelas, setPonte, link } from "./core.js";
 const T = window.LooplyTeste, HOST = "ep-fancy-smoke-b7d6t1s6", REGION = "c-13.us-east-1.aws.neon.tech";
 export const DATA = `https://${HOST}.apirest.${REGION}/neondb/rest/v1`, FILES = `https://br-round-fog-b7pseu7j-looplystorage.compute.${REGION}`, LIVE = "https://looply-original-realtime-staging.s0upoetamoiss.workers.dev", PUSH = "https://looply-android-push.s0upoetamoiss.workers.dev";
-export const client = createClient({ auth: { url: `https://${HOST}.neonauth.${REGION}/neondb/auth`, adapter: SupabaseAuthAdapter() }, dataApi: { url: DATA } });
+const AUTH = `https://${HOST}.neonauth.${REGION}/neondb/auth`;
+export const client = createClient({ auth: { url: AUTH, adapter: SupabaseAuthAdapter() }, dataApi: { url: DATA } });
 
 // ---------- sessão: o crachá vence a cada poucos minutos e é trocado antes disso ----------
 let token = null, vence = 0, trocando = null;
@@ -18,16 +19,20 @@ export const encerra = async () => { try { await desliga(); } catch {} token = n
 let pausaAte = 0;
 const fail = async r => { const b = await r.json().catch(() => ({})); if (r.status === 402) pausaAte = Date.now() + 3e5; return Object.assign(Error(b.message || b.error || "http_" + r.status), { code: b.code, status: r.status }); };
 async function manda(url, o, repete) { try { return await fetch(url, { cache: "no-store", ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(o.prazo || 30000) } : {}), ...o }); } catch (e) { if (repete) { await wait(650); return manda(url, o, false); } throw Object.assign(Error("network"), { causa: e }); } }
+// antes de entrar, um crachá de visitante: só serve para conferir convite e @ livre
+let visita = null; const visitante = async () => { if (!visita || visita.expires_at * 1000 - Date.now() < 60000) { const r = await manda(AUTH + "/token/anonymous", { method: "GET" }, true); if (!r.ok) throw await fail(r); visita = await r.json(); } return visita.token; };
 export async function call(path, { method = "GET", body, prefer, le } = {}) {
-  await emDia(); const vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token ? { authorization: "Bearer " + token } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
+  await emDia(); const deFora = !token && !T && /^rpc\/v60_(username_available|login_alias|invite_info)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
   let r = await vai(); if (r.status === 401 && token && !T) { await renova(); if (token) r = await vai(); }
   if (!r.ok) throw await fail(r); return r.status === 204 ? null : r.json();
 }
 const qs = q => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) p.append(k, v); return p.toString(); };
 // Só leitura: pode repetir se a rede falhar e não avisa ninguém.
-const LEITURA = /^(v3_self|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id)|mark_conversations_delivered|looply_maintenance_status)/;
-export const rpc = async (n, a = {}) => { const le = LEITURA.test(n) || n === "v26_gartic_action" && a.p_action === "state", r = await call("rpc/" + n, { method: "POST", body: a, le }); if (!le) escreveu(n, a, r); return r; };
-export const get = (t, q = {}) => call(`${t}?${qs(q)}`);
+const LEITURA = /^(v3_self|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|unread_letters|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id|admin_audit|admin_week)|mark_conversations_delivered|looply_maintenance_status)/;
+export const rpc = async (n, a = {}) => { const le = LEITURA.test(n) || n === "v26_gartic_action" && /^(state|tick)$/.test(a.p_action) || /_actions?$/.test(n) && /(_list|^stats)$/.test(a.p_action || ""), r = await call("rpc/" + n, { method: "POST", body: a, le }); if (!le) escreveu(n, a, r); return r; };
+// o que vem junto (fotos, reações, participantes) é sempre lista, mesmo quando o servidor manda um só ou nenhum
+const listas = (r, sel) => { const ks = [...String(sel || "").matchAll(/([a-z_]+)(?:![a-z_]+)?\(/g)].map(m => m[1]); if (!ks.length) return r; const f = x => { if (Array.isArray(x)) return x.forEach(f); if (x && typeof x === "object") for (const k of ks) if (k in x) { if (!Array.isArray(x[k])) x[k] = x[k] ? [x[k]] : []; x[k].forEach(f); } }; f(r); return r; };
+export const get = async (t, q = {}) => listas(await call(`${t}?${qs(q)}`), q.select);
 // listas compridas, em partes
 export const todos = async (t, q = {}, max = 20000) => { const l = []; for (let i = 0; i < max; i += 1000) { const p = await get(t, { ...q, limit: 1000, offset: i }); l.push(...p); if (p.length < 1000) break; } return l; };
 export const ins = async (t, row, q = {}) => { const [r] = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "POST", body: row, prefer: "return=representation" }); escreveu(t, row, r); return r; };
@@ -44,9 +49,10 @@ export async function upload(bucket, path, blob) {
   if (blob.size > 25e6 || T) throw Error("envio"); await store("upload", bucket, path, blob); return path;
 }
 export const removeFile = (b, p) => store("remove", b, p).catch(() => {});
-export const readFile = async (b, p) => (await store("read", b, p)).blob();
+const endereco = async (b, p) => { const g = ends[b + "|" + p]; return g && g[1] > Date.now() ? g[0] : (await assina(b, p)).u; };
+export const readFile = async (b, p) => { if (!T) { const u = await endereco(b, p), r = await fetch(FILES + "/storage/pipe?u=" + encodeURIComponent(u)).catch(() => null); if (r?.ok) return r.blob(); } return (await store("read", b, p)).blob(); };
 // O arquivo inteiro, para desenhar, salvar ou reenviar. Aceita "balde|caminho", endereço local ou de fora.
-export const arquivo = async m => { if (!m.includes("|") || m.startsWith("blob|") || m.startsWith("fora|")) return (await fetch(m.includes("|") ? await link(m) : m)).blob(); const [b, ...p] = m.split("#")[0].split("|"); return readFile(b, p.join("|")); };
+export const arquivo = async m => { if (!m.includes("|") || /^(blob|fora|aqui)\|/.test(m)) return (await fetch(m.includes("|") ? await link(m) : m)).blob(); const [b, ...p] = m.split("#")[0].split("|"); return readFile(b, p.join("|")); };
 const aqui = new Map(); export const linkAqui = m => { if (!aqui.has(m)) aqui.set(m, arquivo(m).then(b => URL.createObjectURL(b)).catch(e => { aqui.delete(m); throw e; })); return aqui.get(m); };
 // Endereços para ver fotos e vídeos: pedidos em grupo e guardados até vencer, para abrir na hora.
 const GUARDA = "looply.enderecos"; let ends = {}, gt = 0; if (!T) try { ends = JSON.parse(localStorage.getItem(GUARDA)) || {}; } catch {}
@@ -58,10 +64,10 @@ async function solta() {
   catch (e) { l.forEach(x => x.erro(e)); }
 }
 // Prévia leve das figurinhas: feita uma vez neste aparelho e guardada.
-let vagas = 4; const espera = []; const vez = () => vagas > 0 ? (vagas--, Promise.resolve()) : new Promise(r => espera.push(r)), livre = () => { const f = espera.shift(); f ? f() : vagas++; };
-async function miniatura(b, p) { const c = window.caches && await caches.open("looply-mini").catch(() => null), k = "/mini/" + encodeURIComponent(p), tem = await c?.match(k).catch(() => null); if (tem) return URL.createObjectURL(await tem.blob()); await vez(); try { const f = await readFile(b, p), im = await createImageBitmap(f), e = Math.min(1, 176 / Math.max(im.width, im.height)), cv = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.width * e)), height: Math.max(1, Math.round(im.height * e)) }); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); im.close(); const m = await new Promise(r => cv.toBlob(r, "image/webp", .8)) || f; await c?.put(k, new Response(m, { headers: { "content-type": m.type } })).catch(() => {}); return URL.createObjectURL(m); } finally { livre(); } }
+let vagas = 6; const espera = []; const vez = () => vagas > 0 ? (vagas--, Promise.resolve()) : new Promise(r => espera.push(r)), livre = () => { const f = espera.shift(); f ? f() : vagas++; };
+async function miniatura(b, p) { const c = window.caches && await caches.open("looply-mini").catch(() => null), k = "/mini/" + encodeURIComponent(p), tem = await c?.match(k).catch(() => null); if (tem) return URL.createObjectURL(await tem.blob()); if (!T) await endereco(b, p); await vez(); try { const f = await readFile(b, p), im = await createImageBitmap(f), e = Math.min(1, 176 / Math.max(im.width, im.height)), cv = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.width * e)), height: Math.max(1, Math.round(im.height * e)) }); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); im.close(); const m = await new Promise(r => cv.toBlob(r, "image/webp", .8)) || f; await c?.put(k, new Response(m, { headers: { "content-type": m.type } })).catch(() => {}); return URL.createObjectURL(m); } finally { livre(); } }
 setSigner(async (b, p, mini) => {
-  if (b === "fora") return (await import("./externo.js")).capaFora(p); if (T) return (await (await store("sign", b, p, null, mini ? { variant: "mini" } : {})).json()).signedUrl;
+  if (b === "aqui") return p; if (b === "fora") return (await import("./externo.js")).capaFora(p); if (T) return (await (await store("sign", b, p, null, mini ? { variant: "mini" } : {})).json()).signedUrl;
   if (mini) return { u: await miniatura(b, p), ate: Infinity }; const g = ends[b + "|" + p]; if (g && g[1] > Date.now()) { g[2] = Date.now(); return { u: g[0], ate: g[1] }; } return assina(b, p);
 });
 export const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "audio/webm": "webm", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf" };
@@ -86,14 +92,16 @@ function escreveu(n, a, r) {
   if (T) return; const g = ASSUNTO.find(x => x[0].test(n))[1], c = sala(a) || sala(r); tocados.add(g); if (/^v11_edit_profile|^v8_|^v5_create_story/.test(n)) tocados.add("galeria"); clearTimeout(lt); lt = setTimeout(() => refaz(), 90);
   conta({ g: [...(g === "chat" || g === "jogos" || g === "liga" ? [g] : [g, "avisos"])], c }); alerta(n, a, r);
 }
-let ultimos = [], uq = 0; const refaz = (...g) => { clearTimeout(lt); let t = [...tocados, ...g]; tocados.clear(); if (t.length) { ultimos = t; uq = Date.now(); } else if (Date.now() - uq < 3000) t = ultimos; avisaTelas(...t); };
+// se algo pedir atualização sem parar, as telas esperam: o servidor nunca recebe pedidos em série
+let ondas = [];
+let ultimos = [], uq = 0; const refaz = (...g) => { clearTimeout(lt); const h = Date.now(); ondas = ondas.filter(t => h - t < 10000); if (ondas.length > 14) { g.forEach(x => tocados.add(x)); lt = setTimeout(() => refaz(), 6000); return; } ondas.push(h); let t = [...tocados, ...g]; tocados.clear(); if (t.length) { ultimos = t; uq = Date.now(); } else if (Date.now() - uq < 3000) t = ultimos; avisaTelas(...t); };
 if (!T) setPonte(refaz);
 
 let marcas = null, pulsando = null, denovo = false, pt = 0; const ouvem = new Set(); export const aoPulso = f => { ouvem.add(f); }; export let ultimo = null;
 // Um pedido pequeno diz o que mudou para esta pessoa; só isso é recarregado.
 export function pulso() {
   if (!S.me || !token) return Promise.resolve(null); if (pulsando) { denovo = true; return pulsando; }
-  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(e => { if (e.status === 401 || e.code === "PGRST301") dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
+  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(e => { if (e.status === 401 || e.code === "PGRST301" || e.message === "login_required") dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
 }
 const jaja = ms => { clearTimeout(pt); pt = setTimeout(() => ativo() && pulso(), ms); };
 function acorda() { if (T || !S.me) return; liga(); pulso(); }
@@ -121,10 +129,10 @@ const conta = m => { const c = m.c, to = c ? membros(c) : null; if (linha.ok) tr
 export const avisaSala = c => conta({ g: ["chat"], c });
 export const digitando = async c => { const n = Date.now(), d = linha.ok ? [...(digitam.get(c) || [])].filter(([, t]) => n - t < 9000).map(([u]) => u) : []; if (d.length || linha.ok && !ultimo?.digita?.includes(c)) return d; return (await rpc("v41_chat_typing_visible", { p_conversation_id: c })).map(x => x.user_id); };
 export const digito = (c, on) => { const to = membros(c); if (linha.ok && to) { try { linha.ws.send(JSON.stringify({ type: "typing", c, on, to })); return Promise.resolve(); } catch {} } return rpc("v41_chat_typing_update", { p_conversation_id: c, p_typing: on }); };
-// Sala aberta: ouve só o que é dela.
-export function room(id, on) {
-  if (!T) { const f = m => m.c === id && m.g?.includes("liga") && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
-  let ws = null, dead = false, q = []; const start = async () => { try { const r = await fetch(LIVE + "/api/realtime-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; ws = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket); ws.addEventListener("open", () => q.splice(0).forEach(m => ws.send(m))); ws.addEventListener("message", e => { try { on(JSON.parse(e.data)); } catch {} }); ws.addEventListener("close", () => { if (!dead) setTimeout(start, 1500); }); } catch { if (!dead) setTimeout(start, 4000); } }; start(); return { send(m) { const t = JSON.stringify(m); ws?.readyState === 1 ? ws.send(t) : q.push(t); }, close() { dead = true; ws?.close(); } };
+// Sala aberta: na conversa, só interessa a chamada; nos jogos, cada traço passa direto entre os aparelhos.
+export function room(id, on, jogo) {
+  if (!T && !jogo) { const f = m => m.c === id && m.g?.includes("liga") && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
+  let ws = null, dead = false, q = []; const start = async () => { try { if (!T) await emDia(); const r = await fetch(LIVE + "/api/realtime-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; ws = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket); ws.addEventListener("open", () => q.splice(0).forEach(m => ws.send(m))); ws.addEventListener("message", e => { try { on(JSON.parse(e.data)); } catch {} }); ws.addEventListener("close", () => { if (!dead) setTimeout(start, 1500); }); } catch { if (!dead) setTimeout(start, 4000); } }; start(); return { send(m) { const t = JSON.stringify(m); ws?.readyState === 1 ? ws.send(t) : q.push(t); }, close() { dead = true; ws?.close(); } };
 }
 
 // ---------- notificações no celular ----------

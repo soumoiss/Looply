@@ -6,7 +6,7 @@ import { ICONS } from "./icones.js";
 ICONS.figura = '<g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M31.5 49.2H17.6A10.8 10.8 0 0 1 6.8 38.4V17.6A10.8 10.8 0 0 1 17.6 6.8h20.8a10.8 10.8 0 0 1 10.8 10.8v13.9z"/><path d="M49.2 31.5H40a8.5 8.5 0 0 0-8.5 8.5v9.2"/><path d="M18.4 30.4c2.2 4.4 5.3 6.5 9 6.5"/></g><circle cx="20.4" cy="21.6" r="2.7"/><circle cx="35.6" cy="21.6" r="2.7"/>';
 export const fold = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 let cat = null, fav = new Set(), indo = null;
-export const stickerPath = x => "looply-stickers|" + x.storage_path, stickerUrl = x => link(stickerPath(x));
+export const stickerPath = x => x.storage_path ? "looply-stickers|" + x.storage_path : "aqui|" + new URL("./figurinhas/" + String(x.asset_path || "").split("/").pop(), import.meta.url).href, stickerUrl = x => link(stickerPath(x));
 export const figurinhas = () => cat || [], ehFav = id => fav.has(id);
 export async function catalog(force) {
   if (cat && !force) return cat;
@@ -14,7 +14,7 @@ export async function catalog(force) {
   return indo;
 }
 // figurinha que chegou numa conversa e não está no catálogo desta pessoa
-const soltas = new Map(); export const acha = id => (cat || []).find(x => x.id === id) || soltas.get(id); export async function traz(ids) { await catalog(); const f = [...new Set(ids)].filter(i => i && !acha(i)); if (f.length) for (const x of await get("sticker_catalog", { select: "id,title,slug,storage_path,owner_id,source_name,created_at", id: list(f) }).catch(() => [])) soltas.set(x.id, x); }
+const soltas = new Map(); export const acha = id => (cat || []).find(x => x.id === id) || soltas.get(id); export async function traz(ids) { await catalog(); const f = [...new Set(ids)].filter(i => i && !acha(i)); if (f.length) for (const x of await get("sticker_catalog", { select: "id,title,slug,storage_path,asset_path,owner_id,source_name,created_at", id: list(f) }).catch(() => [])) soltas.set(x.id, x); }
 async function guardar(b, titulo, pacote) { const id = newId(), path = `stickers/${S.me.id}/${id}.${EXT[b.type] || "webp"}`; if (b.size > 1048576) throw Error("grande"); await upload("looply-stickers", path, b.type ? b : new Blob([b], { type: "image/webp" })); return ins("sticker_catalog", { slug: "u-" + id, title: (titulo || "Figurinha").slice(0, 60), storage_path: path, owner_id: S.me.id, byte_size: b.size, is_shared: Boolean(S.admin), source_name: (pacote || "Minhas").slice(0, 80) }); }
 export const lembrar = (k, v) => { const n = `looply.${k}.${S.me?.id || ""}`; let l = []; try { l = JSON.parse(localStorage.getItem(n)) || []; } catch {} if (v) { l = [v, ...l.filter(x => x !== v)].slice(0, 32); localStorage.setItem(n, JSON.stringify(l)); } return l; };
 export async function favoritar(id) { if (fav.has(id)) { fav.delete(id); await del("sticker_favorites", { sticker_id: "eq." + id, user_id: "eq." + S.me.id }); } else { fav.add(id); await ins("sticker_favorites", { sticker_id: id, user_id: S.me.id }); } }
