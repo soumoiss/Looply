@@ -64,7 +64,8 @@ export default {
   async fetch(request, env = {}, ctx) {
     const url = new URL(request.url);
     const hub = url.pathname === "/api/hub-ticket" || url.pathname === "/api/hub";
-    if (!hub && url.pathname !== "/api/realtime-ticket" && url.pathname !== "/api/realtime") {
+    const ponte = url.pathname === "/api/ponte-ticket" || url.pathname === "/api/ponte";
+    if (!hub && !ponte && url.pathname !== "/api/realtime-ticket" && url.pathname !== "/api/realtime") {
       return readGateway.fetch(request, env, ctx);
     }
     const origin = cors(request, env);
@@ -78,10 +79,12 @@ export default {
       } });
     }
     if (!env.LOOPLY_ROOMS) return respond({ error: "realtime_unconfigured" }, 503, origin);
-    const conversationId = url.pathname === "/api/realtime"
+    // Ponte das chamadas: uma sala por chamada, só para quem é da conversa, sem guardar nada.
+    const callId = url.pathname === "/api/ponte" ? url.searchParams.get("call_id") : null;
+    const conversationId = url.pathname === "/api/realtime" || url.pathname === "/api/ponte"
       ? url.searchParams.get("conversation_id")
       : null;
-    if (url.pathname === "/api/realtime-ticket" || url.pathname === "/api/hub-ticket") {
+    if (url.pathname === "/api/realtime-ticket" || url.pathname === "/api/hub-ticket" || url.pathname === "/api/ponte-ticket") {
       if (request.method !== "POST") return respond({ error: "method_not_allowed" }, 405, origin);
       const bearer = request.headers.get("authorization") || "";
       if (!/^Bearer [A-Za-z0-9._~-]{10,8090}$/.test(bearer)) {
@@ -100,16 +103,16 @@ export default {
         if (Number(request.headers.get("content-length") || 0) > 1024) throw Error();
         body = await request.json();
       } catch { return respond({ error: "invalid_request" }, 400, origin); }
-      if (!UUID.test(body?.conversation_id || "")) return respond({ error: "invalid_conversation" }, 400, origin);
+      if (!UUID.test(body?.conversation_id || "") || ponte && !UUID.test(body?.call_id || "")) return respond({ error: "invalid_conversation" }, 400, origin);
       let userId;
       try { userId = await authorizedConversation(bearer.slice(7), body.conversation_id, env); }
       catch { return respond({ error: "backend_unavailable" }, 503, origin); }
       if (!userId) return respond({ error: "forbidden" }, 403, origin);
-      const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName("conversation:" + body.conversation_id));
-      const ticket = await stub.issueTicket(userId);
+      const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName(ponte ? `ponte:${body.conversation_id}:${body.call_id}` : "conversation:" + body.conversation_id));
+      const ticket = await stub.issueTicket(userId, false, ponte);
       return respond({ ticket, expires_in: 30 }, 200, origin);
     }
-    if (request.method !== "GET" || !hub && !UUID.test(conversationId || "")) {
+    if (request.method !== "GET" || !hub && !UUID.test(conversationId || "") || ponte && !UUID.test(callId || "")) {
       return respond({ error: "invalid_request" }, 400, origin);
     }
     if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") {
@@ -118,7 +121,7 @@ export default {
     const protocol = (request.headers.get("sec-websocket-protocol") || "").trim();
     const matched = TICKET.exec(protocol);
     if (!matched) return respond({ error: "ticket_required" }, 401, origin);
-    const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName(hub ? "hub" : "conversation:" + conversationId));
+    const stub = env.LOOPLY_ROOMS.get(env.LOOPLY_ROOMS.idFromName(hub ? "hub" : ponte ? `ponte:${conversationId}:${callId}` : "conversation:" + conversationId));
     // HTTP semantics are required to tunnel WebSocket response through a Durable Object.
     return stub.fetch(new Request("https://internal.looply/upgrade", {
       headers: { upgrade: "websocket", "sec-websocket-protocol": protocol }
@@ -138,13 +141,13 @@ export class LooplyConversationRoom extends DurableObject {
     try { ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong")); } catch { /* ambiente sem essa opção */ }
   }
 
-  async issueTicket(userId, hub = false) {
+  async issueTicket(userId, hub = false, ponte = false) {
     if (!UUID.test(userId)) throw new Error("invalid_user");
     const bytes = new Uint8Array(32);
     crypto.getRandomValues(bytes);
     const secret = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
     // Storage survives hibernation. Use a one-time ticket with strict TTL.
-    this.ctx.storage.kv.put("ticket:" + secret, { userId, hub: hub === true, until: Date.now() + 30000 });
+    this.ctx.storage.kv.put("ticket:" + secret, { userId, hub: hub === true, ponte: ponte === true, until: Date.now() + 30000 });
     return secret;
   }
 
@@ -165,12 +168,14 @@ export class LooplyConversationRoom extends DurableObject {
     if (!ticket || ticket.until < Date.now() || !UUID.test(ticket.userId)) {
       return respond({ error: "ticket_invalid_or_expired" }, 401);
     }
+    if (ticket.ponte && this.ctx.getWebSockets().length >= 10) return respond({ error: "full" }, 429);
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ userId: ticket.userId, connectedAt: Date.now(), ...(ticket.hub ? { hub: true } : {}) });
+    server.serializeAttachment({ userId: ticket.userId, connectedAt: Date.now(), ...(ticket.hub ? { hub: true } : {}), ...(ticket.ponte ? { ponte: this.lugar(server) } : {}) });
     server.send(JSON.stringify({ type: "connected", user_id: ticket.userId }));
-    if (!ticket.hub) this.broadcast({ type: "presence", user_id: ticket.userId, online: true }, server);
+    if (ticket.ponte) this.gente();
+    else if (!ticket.hub) this.broadcast({ type: "presence", user_id: ticket.userId, online: true }, server);
     return new Response(null, {
       status: 101, webSocket: client,
       headers: { "sec-websocket-protocol": protocol }
@@ -186,7 +191,21 @@ export class LooplyConversationRoom extends DurableObject {
     }
   }
 
+  // ---------- ponte: repassa som e imagem entre quem está na mesma chamada ----------
+  lugar(novo) { const usados = new Set(this.ctx.getWebSockets().filter(w => w !== novo).map(w => w.deserializeAttachment()?.ponte)); let n = 1; while (usados.has(n)) n++; return n; }
+  gente() { const l = {}; for (const w of this.ctx.getWebSockets()) { const a = w.deserializeAttachment(); if (a?.ponte) l[a.ponte] = a.userId; } this.broadcast({ type: "gente", l }); }
+  // limite do dia: a ponte nunca usa mais que uma parte da cota gratuita
+  gasta(n) { const dia = new Date().toISOString().slice(0, 10), k = this.ctx.storage.kv, v = k.get("ponte-dia"), t = (v?.dia === dia ? v.n : 0) + n; k.put("ponte-dia", { dia, n: t }); return t < 900000; }
+  async ponteMessage(ws, attach, message) {
+    if (!(message instanceof ArrayBuffer) || message.byteLength < 3 || message.byteLength > 60000) return;
+    if (Date.now() - attach.connectedAt > 90 * 60 * 1000) { ws.close(1000, "limit"); return; }
+    const agora = Date.now(), r = this.ritmo.get(ws); if (!r || agora - r.t > 1000) this.ritmo.set(ws, { t: agora, n: 1 }); else if (++r.n > 60) return;
+    this.conta = (this.conta || 0) + 1; if (this.conta % 1500 === 0 && !await this.env.LOOPLY_ROOMS.get(this.env.LOOPLY_ROOMS.idFromName("ponte-cota")).gasta(1500)) { for (const w of this.ctx.getWebSockets()) w.close(1013, "daily_limit"); return; }
+    const b = new Uint8Array(message); b[0] = attach.ponte; for (const peer of this.ctx.getWebSockets()) if (peer !== ws) { try { peer.send(b); } catch { /* saiu */ } }
+  }
+
   async webSocketMessage(ws, message) {
+    const quem = ws.deserializeAttachment(); if (quem?.ponte) return this.ponteMessage(ws, quem, message);
     if (typeof message !== "string" || message.length > 16384) {
       ws.close(1009, "message_too_large"); return;
     }
@@ -247,12 +266,14 @@ export class LooplyConversationRoom extends DurableObject {
 
   async webSocketClose(ws) {
     this.ritmo.delete(ws);
+    if (ws.deserializeAttachment()?.ponte) return this.gente();
     if (ws.deserializeAttachment()?.hub) return;
     const user = ws.deserializeAttachment()?.userId;
     if (user) this.broadcast({ type: "presence", user_id: user, online: false }, ws);
   }
   async webSocketError(ws) {
     this.ritmo.delete(ws);
+    if (ws.deserializeAttachment()?.ponte) return this.gente();
     if (ws.deserializeAttachment()?.hub) return;
     const user = ws.deserializeAttachment()?.userId;
     if (user) this.broadcast({ type: "presence", user_id: user, online: false }, ws);

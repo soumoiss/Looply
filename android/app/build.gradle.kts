@@ -11,7 +11,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 400 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
-        versionName = "4.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionName = "4.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
     // A assinatura é a mesma das versões anteriores: os dados ficam nos segredos do GitHub, nunca no projeto.
     val chave = System.getenv("LOOPLY_ANDROID_KEYSTORE_FILE")

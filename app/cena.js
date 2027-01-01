@@ -8,7 +8,7 @@ import { grande } from "./trilha.js";
 
 export const LARG = 720; // a cena tem sempre 720 de largura; a altura segue a proporção da mídia
 // nome, família, peso, correção de tamanho, entrelinha
-export const FONTES = [["Looply", "Cabin Sketch", 700, 1.08, 1.08], ["Moderna", "Figtree", 700, 1, 1.18], ["Forte", "Archivo Black", 400, .92, 1.16], ["Cartaz", "Anton", 400, 1.1, 1.2], ["Elegante", "Newsreader", 600, 1.06, 1.12], ["Manuscrita", "Caveat", 700, 1.2, 1.02], ["Assinatura", "Great Vibes", 400, 1.24, 1.16], ["Quadrinho", "Comic Relief", 700, .94, 1.2], ["Máquina", "Courier L", 700, .92, 1.18], ["Redonda", "Quicksand", 700, 1, 1.18], ["Larga", "Bricolage", 800, 1, 1.1], ["Digital", "Grotesk", 700, .98, 1.16]];
+export const FONTES = [["Looply", "Cabin Sketch", 700, 1.08, 1.08], ["Moderna", "Figtree", 700, 1, 1.18], ["Forte", "Archivo Black", 400, .92, 1.16], ["Cartaz", "Anton", 400, 1.1, 1.2], ["Elegante", "Newsreader", 600, 1.06, 1.12], ["Manuscrita", "Caveat", 700, 1.2, 1.02], ["Assinatura", "Great Vibes", 400, 1.24, 1.16], ["Quadrinho", "Comic Relief", 700, .94, 1.2], ["Máquina", "Courier L", 700, .92, 1.18], ["Redonda", "Quicksand", 700, 1, 1.18], ["Larga", "Bricolage", 800, 1, 1.1], ["Digital", "Grotesk", 700, .98, 1.16], ["Futuro", "Orbitron L", 700, .9, 1.2], ["Corrida", "Audiowide L", 400, .88, 1.2], ["Pixel", "Pixelify L", 700, 1, 1.1], ["Clássica", "Playfair L", 700, 1, 1.15], ["Romana", "Cinzel L", 700, .95, 1.2], ["Revista", "Abril L", 400, 1, 1.15], ["Dança", "Dancing L", 700, 1.15, 1.1], ["Delicada", "Allura L", 400, 1.3, 1.1], ["Pincel", "Pacifico L", 400, 1, 1.35], ["Lanche", "Lobster L", 400, 1.05, 1.2], ["Herói", "Bangers L", 400, 1.1, 1.1], ["Fofa", "Fredoka L", 700, 1, 1.15], ["Bolha", "Luckiest L", 400, .95, 1.15], ["Marcador", "Marker L", 400, 1, 1.2], ["Caderno", "Gloria L", 400, .92, 1.4], ["Gótica", "Gotica L", 400, 1.1, 1.15], ["Luzes", "Monoton L", 400, .95, 1.25]];
 export const FUNDOS = ["Livre", "Cheio", "Vidro", "Contorno", "Neon"], ANIMA = ["Parado", "Escrever", "Subir", "Pular", "Onda", "Pulsar", "Piscar"];
 export const ESTILOS = { mencao: 5, lugar: 5, link: 5, hora: 5, pergunta: 4, conta: 3, foto: 6, musica: 4, enquete: 3 };
 const UI = '"Figtree","Inter L",system-ui,sans-serif', AZUL = "#2f45e8", tinta = () => getComputedStyle(document.documentElement).getPropertyValue("--ac").trim() || AZUL;
@@ -131,7 +131,9 @@ export const mede = (i, song) => i._ = TIPO[i.t].mede(i, song);
 export const pintaItem = (g, i, song, tempo = Infinity, toca = true) => TIPO[i.t].pinta(g, i, song, tempo, toca);
 // guarda só o que precisa ser gravado
 export const limpa = i => Object.fromEntries(Object.entries(i).filter(([k]) => k[0] !== "_"));
-export const fontes = Promise.allSettled([...FONTES.map(([, f, p]) => document.fonts.load(`${p} 40px "${f}"`)), document.fonts.load("800 40px Figtree")]);
+// cada letra só é baixada quando aparece num texto
+const vindo = new Map(), figtree = document.fonts.load("800 40px Figtree").catch(() => {}); export const letra = i => { const [, f, p] = FONTES[i || 0] || FONTES[0]; if (!vindo.has(i || 0)) vindo.set(i || 0, document.fonts.load(`${p} 40px "${f}"`).catch(() => {})); return vindo.get(i || 0); };
+const letras = l => Promise.allSettled([figtree, letra(0), ...l.filter(i => i.t === "texto").map(i => letra(i.f))]);
 // endereço das imagens de um item
 export async function busca(i) { if (i._u && pronta(i._u)) return; const m = i.m || (i.t === "mencao" && i.uid && person(i.uid).avatar_path ? "looply-avatars|" + person(i.uid).avatar_path : ""); if (!m) return; const u = m.startsWith("blob:") || m.startsWith("data:") ? m : await linkAqui(m); i._u = u; await imagem(u); }
 
@@ -139,9 +141,9 @@ export async function busca(i) { if (i._u && pronta(i._u)) return; const m = i.m
 export class Palco {
   constructor(el, o = {}) {
     this.el = el; this.o = o; this.itens = []; this.tracos = []; this.song = o.song || null; this.k = 1; this.toca = true; this.t0 = performance.now(); this.no = new Map(); this.raf = 0; this.quadro = 0;
-    this.tela = document.createElement("canvas"); this.tela.className = "ce-d"; el.append(this.tela); this.ro = new ResizeObserver(() => this.ajusta()); this.ro.observe(el); fontes.then(() => this.refaz()); this.ajusta();
+    this.tela = document.createElement("canvas"); this.tela.className = "ce-d"; el.append(this.tela); this.ro = new ResizeObserver(() => this.ajusta()); this.ro.observe(el); this.ajusta();
   }
-  define(itens, tracos) { this.itens = itens; const v = new Set(itens.map(i => i.id)); for (const [id, n] of this.no) if (!v.has(id)) { n.remove(); this.no.delete(id); } if (tracos) { this.tracos = tracos; this.risco(); } this.refaz(); }
+  define(itens, tracos) { this.itens = itens; const v = new Set(itens.map(i => i.id)); for (const [id, n] of this.no) if (!v.has(id)) { n.remove(); this.no.delete(id); } if (tracos) { this.tracos = tracos; this.risco(); } this.refaz(); const k = itens.filter(i => i.t === "texto").map(i => i.f || 0).join(); if (k !== this.lk) { this.lk = k; letras(itens).then(() => this.el.isConnected && this.refaz()); } }
   // enquanto o palco muda de tamanho só se move o que já está pintado; a nitidez volta quando ele para
   ajusta() {
     const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return; const k = w / LARG; if (k === this.k && this._h === h) return; const pronto = Boolean(this._h); this.k = k; this._h = h;
@@ -173,7 +175,7 @@ export class Palco {
 export const temVida = c => c.itens.some(vivo);
 
 // ---------- assar: tudo num arquivo só, na proporção original ----------
-export async function prepara(c) { await fontes; const s = c.musica?.song; await Promise.allSettled([...c.itens.map(busca), ...(s?.artwork ? [imagem(grande(s.artwork))] : [])]); c.itens.forEach(i => mede(i, s)); }
+export async function prepara(c) { await letras(c.itens); const s = c.musica?.song; await Promise.allSettled([...c.itens.map(busca), ...(s?.artwork ? [imagem(grande(s.artwork))] : [])]); c.itens.forEach(i => mede(i, s)); }
 export function porCima(g, w, c, tempo = Infinity) {
   if (c.tracos?.length) { const k = g._tr ||= document.createElement("canvas"); if (k.width !== g.canvas.width || k._n !== c.tracos.length) { k.width = g.canvas.width; k.height = g.canvas.height; k._n = c.tracos.length; tudo(k, c.tracos, LARG); } g.drawImage(k, 0, 0); }
   const k = w / LARG; for (const i of c.itens) { if (i.t === "musica" && i.estilo === 4) continue; g.save(); g.translate(i.x * k, i.y * k); g.rotate(i.r || 0); g.scale((i.s || 1) * k, (i.s || 1) * k); TIPO[i.t].pinta(g, i, c.musica?.song, tempo, true); g.restore(); }

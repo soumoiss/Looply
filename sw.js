@@ -20,5 +20,12 @@ async function foto(e) {
 }
 self.addEventListener("fetch", e => { if (e.request.method === "GET" && e.request.destination === "image" && ENTREGA.test(e.request.url)) e.respondWith(foto(e)); });
 const ONDE = /^(?:#\/|(?:home|reels|chat|conversa|cartas|musicas|galeria|notificacoes)\.html(?:[?#]|$))/;
-self.addEventListener("push", e => { let d = {}; try { d = e.data?.json() || {}; } catch { d = { body: e.data?.text() || "" }; } const url = typeof d.url === "string" && ONDE.test(d.url) ? d.url : "#/atividade"; e.waitUntil(self.registration.showNotification(String(d.title || "Looply").slice(0, 80), { body: String(d.body || "").slice(0, 180), icon: "icone/192.png", badge: "icone/64.png", data: { url } })); });
+// Com o Looply aberto na frente, a própria tela avisa. No iPhone a notificação precisa aparecer sempre.
+const IOS = /iPhone|iPad|Macintosh.*Safari/.test(navigator.userAgent) && !/Chrome|Firefox/.test(navigator.userAgent);
+async function mostra(d, url) {
+  const l = await self.clients.matchAll({ type: "window", includeUncontrolled: true }), perto = l.find(c => c.visibilityState === "visible" && c.focused); l.forEach(c => c.postMessage({ t: "novidade" })); if (perto && !IOS) return;
+  const liga = d.kind === "call", tag = typeof d.tag === "string" ? d.tag.slice(0, 80) : undefined;
+  await self.registration.showNotification(String(d.title || "Looply").slice(0, 80), { body: String(d.body || "").slice(0, 180), icon: "icone/192.png", badge: "icone/64.png", data: { url }, ...(tag ? { tag, renotify: true } : {}), ...(liga ? { requireInteraction: true, vibrate: [400, 200, 400, 200, 400, 200, 400] } : {}) });
+}
+self.addEventListener("push", e => { let d = {}; try { d = e.data?.json() || {}; } catch { d = { body: e.data?.text() || "" }; } const url = typeof d.url === "string" && ONDE.test(d.url) ? d.url : "#/atividade"; e.waitUntil(mostra(d, url)); });
 self.addEventListener("notificationclick", e => { e.notification.close(); const u = new URL(e.notification.data?.url || "./", self.registration.scope).href; e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(l => l[0] ? l[0].focus().then(c => c.navigate(u)) : self.clients.openWindow(u))); });

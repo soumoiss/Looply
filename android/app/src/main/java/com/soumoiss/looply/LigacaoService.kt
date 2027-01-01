@@ -20,7 +20,7 @@ class LigacaoService : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val canal = "looply_call_on"
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(canal, "Chamada em andamento", NotificationManager.IMPORTANCE_LOW))
-        val voltar = PendingIntent.getActivity(this, 71, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val voltar = PendingIntent.getActivity(this, 71, Intent(this, Tela::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(this, canal).setSmallIcon(R.drawable.aviso).setColor(getColor(R.color.tinta)).setContentTitle(i?.getStringExtra("nome")?.ifBlank { null } ?: "Looply")
             .setContentIntent(voltar).setOngoing(true).setUsesChronometer(true).setCategory(NotificationCompat.CATEGORY_CALL).build()
         var tipo = 0

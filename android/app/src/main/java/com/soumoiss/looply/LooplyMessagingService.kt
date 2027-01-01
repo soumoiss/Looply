@@ -20,13 +20,13 @@ import com.google.firebase.messaging.RemoteMessage
 /** Avisos do Looply: aparecem na hora, sem depender da página, de imagem baixada nem de outro pedido à internet. */
 class LooplyMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        if (token.length in 25..4096) getSharedPreferences(MainActivity.APARELHO, MODE_PRIVATE).edit().putString("last_fcm_token", token).apply()
+        if (token.length in 25..4096) getSharedPreferences(Tela.APARELHO, MODE_PRIVATE).edit().putString("last_fcm_token", token).apply()
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
         // com o Looply aberto, a própria tela mostra o aviso ou a chamada
-        if (MainActivity.visivel) { MainActivity.atual?.get()?.novidade(); return }
+        if (Tela.visivel) { Tela.atual?.get()?.novidade(); return }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val kind = data["kind"] ?: "activity"
         fun id(k: String): String? = data[k]?.takeIf { UUID.matches(it) }
@@ -41,18 +41,28 @@ class LooplyMessagingService : FirebaseMessagingService() {
             "story", "mention" -> (id("storyId") ?: alvo)?.let { "#/agora/$it" } ?: "#/agora"
             "post", "reel", "like", "comment" -> alvo?.let { "#/p/$it" } ?: "#/atividade"
             "gallery" -> "#/galeria"
+            "follow" -> alvo?.let { "#/u/$it" } ?: "#/atividade"
+            "game" -> conversa?.let { "#/c/$it" } ?: "#/chat"
             else -> "#/atividade"
         }
         val chat = kind in setOf("message", "voice", "chat")
-        val canal = if (chat) "looply_messages_v2" else "looply_activity"
+        // cada assunto tem o próprio canal: a pessoa pode mudar o som de cada um nos ajustes do celular
+        val (canal, nomeCanal, alto) = when (kind) {
+            "message", "voice", "chat" -> Triple("looply_messages_v2", "Conversas", true)
+            "letter", "carta" -> Triple("looply_letters_v1", "Cartas", true)
+            "story", "mention" -> Triple("looply_whynow_v1", "Why Now", true)
+            "music", "dedication", "dedicatoria" -> Triple("looply_music_v1", "Músicas", true)
+            "game" -> Triple("looply_games_v1", "Jogos", true)
+            else -> Triple("looply_activity", "Atividade", false)
+        }
         if (Build.VERSION.SDK_INT >= 26) m.createNotificationChannel(
-            NotificationChannel(canal, if (chat) "Conversas" else "Atividade", if (chat) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
+            NotificationChannel(canal, nomeCanal, if (alto) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
         val numero = if (chat && conversa != null) numero(conversa) else (message.messageId ?: (System.currentTimeMillis().toString() + rota)).hashCode()
         val quem = data["title"]?.trim()?.take(70)?.ifBlank { null } ?: "Looply"
         val texto = data["body"]?.trim()?.take(250)?.ifBlank { null } ?: "Novidade"
         val n = NotificationCompat.Builder(this, canal).setSmallIcon(R.drawable.aviso).setColor(getColor(R.color.tinta))
             .setContentTitle(quem).setContentText(texto).setContentIntent(abrir(rota)).setAutoCancel(true)
-            .setPriority(if (chat) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (alto) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
         val foto = ChatAvatarCache.load(this, data["actorId"])
         if (chat) {
@@ -67,14 +77,14 @@ class LooplyMessagingService : FirebaseMessagingService() {
     }
 
     private fun abrir(rota: String, acao: String = Intent.ACTION_VIEW): PendingIntent = PendingIntent.getActivity(this, (rota + acao).hashCode(),
-        Intent(this, MainActivity::class.java).apply { action = acao; putExtra(MainActivity.ROTA, rota); addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) },
+        Intent(this, Tela::class.java).apply { action = acao; putExtra(Tela.ROTA, rota); addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP) },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     private fun chamada(data: Map<String, String>, conversa: String, m: NotificationManager) {
         val nome = (data["callerName"] ?: "Contato").trim().take(64).ifBlank { "Contato" }
         val video = data["callMode"] == "video"
         // só uma chamada que tocou aqui pode ser atendida ou recusada pela notificação
-        getSharedPreferences(MainActivity.APARELHO, MODE_PRIVATE).edit().putString("pending_incoming_call", conversa).putLong("pending_incoming_call_at", System.currentTimeMillis()).apply()
+        getSharedPreferences(Tela.APARELHO, MODE_PRIVATE).edit().putString("pending_incoming_call", conversa).putLong("pending_incoming_call_at", System.currentTimeMillis()).apply()
         val canal = "looply_calls_v2"
         if (Build.VERSION.SDK_INT >= 26) m.createNotificationChannel(NotificationChannel(canal, "Chamadas", NotificationManager.IMPORTANCE_HIGH).apply {
             enableVibration(true)

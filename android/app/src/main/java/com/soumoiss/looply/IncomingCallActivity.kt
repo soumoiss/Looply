@@ -70,9 +70,9 @@ class IncomingCallActivity : Activity() {
 
     private fun responde(conversa: String, acao: String) {
         getSystemService(NotificationManager::class.java).cancel(conversa.hashCode())
-        startActivity(Intent(this, MainActivity::class.java).apply {
+        startActivity(Intent(this, Tela::class.java).apply {
             action = "com.looply.app.CALL_" + if (acao == "atende") "ACCEPT" else "DECLINE"
-            putExtra(MainActivity.ROTA, "#/c/$conversa/$acao")
+            putExtra(Tela.ROTA, "#/c/$conversa/$acao")
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
         finish()

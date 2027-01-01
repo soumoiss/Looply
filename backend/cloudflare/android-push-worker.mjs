@@ -109,6 +109,49 @@ async function neonQuery(env,query,params=[]){
   if(!Array.isArray(payload.rows))throw Error("neon_invalid_rows");
   return payload.rows;
 }
+// ---------- navegadores: iPhone com o Looply na tela inicial, computador e Chrome ----------
+const unb64=t=>Uint8Array.from(atob(String(t).replace(/-/g,"+").replace(/_/g,"/")+"===".slice((String(t).length+3)%4)),c=>c.charCodeAt(0));
+const junta=(...l)=>{const r=new Uint8Array(l.reduce((a,x)=>a+x.length,0));let o=0;for(const x of l){r.set(x,o);o+=x.length;}return r;};
+let vapidKey=null;
+async function vapid(env,origem){
+  const pub=unb64(env.VAPID_PUBLIC_KEY),x=b64url(pub.slice(1,33)),y=b64url(pub.slice(33,65));
+  vapidKey||=crypto.subtle.importKey("jwk",{kty:"EC",crv:"P-256",x,y,d:env.VAPID_PRIVATE_KEY,ext:true},{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  const corpo=b64url(JSON.stringify({typ:"JWT",alg:"ES256"}))+"."+b64url(JSON.stringify({aud:origem,exp:Math.floor(Date.now()/1000)+43200,sub:"https://soumoiss.github.io/Looply/"}));
+  return "vapid t="+corpo+"."+b64url(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},await vapidKey,encoder.encode(corpo)))+", k="+env.VAPID_PUBLIC_KEY;
+}
+export async function cifraWeb(dados,p256dh,auth,{sal=crypto.getRandomValues(new Uint8Array(16)),par=null}={}){
+  const deles=unb64(p256dh),segredo=unb64(auth),meu=par||await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+  const minha=new Uint8Array(await crypto.subtle.exportKey("raw",meu.publicKey)),chave=await crypto.subtle.importKey("raw",deles,{name:"ECDH",namedCurve:"P-256"},false,[]);
+  const ecdh=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:chave},meu.privateKey,256));
+  const hkdf=async(salt,ikm,info,n)=>new Uint8Array(await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt,info},await crypto.subtle.importKey("raw",ikm,"HKDF",false,["deriveBits"]),n*8));
+  const ikm=await hkdf(segredo,ecdh,junta(encoder.encode("WebPush: info\0"),deles,minha),32);
+  const cek=await hkdf(sal,ikm,encoder.encode("Content-Encoding: aes128gcm\0"),16),nonce=await hkdf(sal,ikm,encoder.encode("Content-Encoding: nonce\0"),12);
+  const k=await crypto.subtle.importKey("raw",cek,"AES-GCM",false,["encrypt"]);
+  const c=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce},k,junta(encoder.encode(dados),new Uint8Array([2]))));
+  return junta(sal,new Uint8Array([0,0,16,0,65]),minha,c);
+}
+// Endereço que o aviso abre, igual ao do aplicativo.
+export function destino(data){
+  const c=data.conversationId,r=data.resourceId;
+  switch(data.kind){
+    case "call": case "message": case "voice": return c?"#/c/"+c:"#/chat";
+    case "letter": return r?"#/carta/"+r:"#/cartas";
+    case "dedication": return r?"#/dedicatoria/"+r:"#/musica";
+    case "story": case "mention": return r?"#/agora/"+r:"#/agora";
+    case "post": case "reel": case "like": case "comment": return r?"#/p/"+r:"#/atividade";
+    case "gallery": return "#/galeria";
+    case "follow": return r?"#/u/"+r:"#/atividade";
+    case "game": return c?"#/c/"+c:"#/chat";
+    default: return "#/atividade";
+  }
+}
+export async function sendWeb(env,assinatura,data,{sendFetch=fetch}={}){
+  if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)return null;
+  const a=JSON.parse(assinatura),u=new URL(a.endpoint); if(u.protocol!=="https:")return null;
+  const corpo=await cifraWeb(JSON.stringify({title:data.title,body:data.body,kind:data.kind,url:destino(data),tag:data.conversationId?(data.kind==="call"?"liga-":"c-")+data.conversationId:undefined,actorId:data.actorId}),a.p256dh,a.auth);
+  return sendFetch(a.endpoint,{method:"POST",headers:{authorization:await vapid(env,u.origin),"content-encoding":"aes128gcm","content-type":"application/octet-stream",ttl:data.kind==="call"?"30":"86400",urgency:"high"},body:corpo});
+}
+
 // Runs on the same one-minute Cron Trigger using the pre-existing restricted
 // Neon connection. The DB function owns row locks and exactly-once delivery.
 // No scheduled content, passwords or recipient identifiers are returned.
@@ -124,30 +167,16 @@ export async function dispatchScheduledChat(env,{query=neonQuery}={}){
   return rows[0]||{processed:0,sent:0,failed:0};
 }
 
+// Uma lista só, para aplicativo e navegador: nomes, prévias e escolhas de cada pessoa são conferidos dentro do banco.
 const pendingSql = `
-SELECT events.source,events.event_id,events.kind,events.resource_id,
-       events.conversation_id,events.token_id,events.fcm_token,
-       events.actor_name,events.call_mode,
-       CASE WHEN events.source='chat' THEN
-         public.v36_fcm_safe_chat_actor(events.event_id,events.token_id)
-         ELSE NULL END AS actor_id,
-       CASE WHEN events.source='chat'
-         THEN public.v27_fcm_safe_chat_preview(events.event_id,events.token_id)
-         WHEN events.source='feed-comment'
-         THEN public.v35_fcm_safe_comment_preview(events.event_id,events.token_id)
-         WHEN events.source='activity' AND events.kind='admin_broadcast'
-         THEN (SELECT left(n.preview,120) FROM public.notifications n
-               JOIN public.android_fcm_tokens token
-                 ON token.user_id=n.recipient_id AND token.id=events.token_id
-               WHERE n.id=events.event_id AND n.kind='admin_broadcast')
-         ELSE NULL END AS message_preview
-FROM public.v22_android_fcm_named_candidates() events
+SELECT source,event_id,kind,resource_id,conversation_id,token_id,fcm_token,created_at,actor_name,call_mode,tipo,actor_id,message_preview,sala
+FROM public.v63_push_candidatos() events
 WHERE created_at > now()-interval '2 hours'
 AND (events.source<>'incoming-call' OR created_at>now()-interval '30 seconds')
 AND NOT EXISTS (
   SELECT 1 FROM public.android_fcm_deliveries d
   WHERE d.source=events.source AND d.event_id=events.event_id AND d.token_id=events.token_id
-  AND (d.status IN ('sent','pending') OR d.updated_at > now()-interval '5 minutes')
+  AND (d.status='sent' OR d.updated_at > now()-CASE WHEN d.status='pending' THEN interval '90 seconds' ELSE interval '5 minutes' END)
 )
 ORDER BY created_at ASC LIMIT 80
 `;
@@ -165,8 +194,8 @@ INSERT INTO public.android_fcm_deliveries(source,event_id,token_id,status)
 VALUES ($1,$2::uuid,$3::uuid,'pending')
 ON CONFLICT(source,event_id,token_id) DO UPDATE
   SET status='pending',updated_at=now()
-  WHERE public.android_fcm_deliveries.status='failed'
-    AND public.android_fcm_deliveries.updated_at < now()-interval '5 minutes'
+  WHERE (public.android_fcm_deliveries.status='failed' AND public.android_fcm_deliveries.updated_at < now()-interval '5 minutes')
+     OR (public.android_fcm_deliveries.status='pending' AND public.android_fcm_deliveries.updated_at < now()-interval '90 seconds')
 RETURNING event_id
 `;
 const doneSql=`UPDATE public.android_fcm_deliveries SET status=$4,updated_at=now()
@@ -178,6 +207,9 @@ function kindFor(row){
   if(row.source==="chat")return kind==="call"?"call":kind==="voice"?"voice":"message";
   if(row.source==="letter" || row.source==="community-letter")return "letter";
   if(row.source==="story")return "story";
+  if(row.source==="follow")return "follow";
+  if(row.source==="jogo")return "game";
+  if(row.source==="teste")return "activity";
   if(row.source==="post-mention")return "post";
   if(["gallery","gallery-comment","gallery-like","gallery-mention","gallery-tag","archive-gallery-comment","archive-gallery-mention"].includes(row.source))
     return "gallery";
@@ -199,7 +231,7 @@ export async function deliverNotifications(env,{
 }={}){
   const rows=await query(env,pendingQuerySql,pendingQueryParams);
   if(!rows.length)return {eligible:0,sent:0,failed:0};
-  const accessToken=await accessTokenProvider(env);
+  const accessToken=rows.some(r=>r.tipo!=="web")?await accessTokenProvider(env):"";
   let sent=0,failed=0;
   // Bounded concurrency: one slow device cannot hold back other ringing phones.
   // Unique SQL claims still protect against duplicate deliveries.
@@ -211,7 +243,7 @@ export async function deliverNotifications(env,{
     const kind=kindFor(item);
     const data={kind};
     if(item.conversation_id)data.conversationId=String(item.conversation_id);
-    if(item.source==='chat'&&/^[0-9a-f-]{36}$/i.test(String(item.actor_id||'')))
+    if(/^[0-9a-f-]{36}$/i.test(String(item.actor_id||'')))
       data.actorId=String(item.actor_id);
     if(item.resource_id)data.resourceId=String(item.resource_id);
     // Names are sourced from Neon after recipient visibility checks. Never
@@ -232,16 +264,19 @@ export async function deliverNotifications(env,{
       "feed":"Publicou no feed",
       "post-mention":"Mencionou você em uma publicação",
       "feed-comment":"Comentou uma publicação",
-      "gallery":"Publicou uma mídia na galeria",
-      "gallery-comment":"Comentou uma mídia da galeria",
-      "gallery-like":"Curtiu sua mídia da galeria",
+      "gallery":"Publicou na galeria",
+      "gallery-comment":"Comentou uma foto da galeria",
+      "gallery-like":"Curtiu sua foto na galeria",
       "gallery-mention":"Mencionou você em um comentário da galeria",
-      "gallery-tag":"Marcou você em uma mídia da galeria",
+      "gallery-tag":"Marcou você em uma foto",
       "archive-gallery-comment":"Comentou uma mídia da galeria histórica",
       "archive-gallery-mention":"Mencionou você na galeria histórica",
-      "story":"Publicou um Story",
-      "story-mention":"Mencionou você em um Story",
-      "story-like":"Curtiu seu Story",
+      "story":"Publicou um Why Now",
+      "follow":"Começou a seguir você",
+      "jogo":"Chamou você para jogar",
+      "teste":"As notificações estão funcionando",
+      "story-mention":"Mencionou você em um Why Now",
+      "story-like":"Curtiu seu Why Now",
       "post-like":"Curtiu sua publicação",
       "letter":"Enviou uma carta para você",
       "community-letter":"Enviou uma carta para você",
@@ -254,8 +289,8 @@ export async function deliverNotifications(env,{
       "voice":"Enviou uma mensagem de voz","message":"Enviou uma mensagem",
       "letter":"Enviou uma carta para você","comment":"Comentou sua publicação",
       "reply":"Respondeu ao seu comentário","mention":"Mencionou você",
-      "story_mention":"Mencionou você em um Story",
-      "story_like":"Curtiu seu Story","story_view":"Visualizou seu Story","post_like":"Curtiu sua publicação",
+      "story_mention":"Mencionou você em um Why Now",
+      "story_like":"Curtiu seu Why Now","story_view":"Viu seu Why Now","post_like":"Curtiu sua publicação",
       "dedication":"Dedicou uma música para você","music_dedication":"Dedicou uma música para você",
       "post":"Publicou no feed","reel":"Publicou um Reel",
       "like":"Curtiu sua publicação","gallery":"Publicou na galeria"
@@ -265,38 +300,49 @@ export async function deliverNotifications(env,{
       item.source==="chat"?(kind==="voice"?"Enviou uma mensagem de voz":"Enviou uma mensagem"):
       item.source==="activity"?(genericByKind[String(item.kind)]||"Interagiu com você"):
       actionBySource[String(item.source)]||genericByKind[String(item.kind)]||"Interagiu com você";
-    data.title=String(item.kind)==="admin_broadcast"?"Looply":
-      kind==="call"?"Chamada de "+(callMode==="video"?"vídeo":"voz"):actor;
-    if(kind==="call"){data.callerName=actor;data.callMode=callMode;}
+    const sala=String(item.sala||"").replace(/\s+/g," ").trim().slice(0,48);
+    data.title=String(item.kind)==="admin_broadcast"||item.source==="teste"?"Looply":
+      kind==="call"?"Chamada de "+(callMode==="video"?"vídeo":"voz"):sala?actor+" · "+sala:actor;
+    if(kind==="call"){data.callerName=sala?actor+" · "+sala:actor;data.callMode=callMode;if(sala)data.group="1";}
     // V27 chat and V35 comment previews are both token scoped and server verified.
     // Do not trust client-supplied preview bodies.
-    const preview=((kind==="message"&&item.source==="chat")||
-      (kind==="comment"&&item.source==="feed-comment"))
-      ? String(item.message_preview||"").replace(/\s+/g," ").trim().slice(0,120):"";
+    const limpa=String(item.message_preview||"").replace(/\s+/g," ").trim().slice(0,140);
+    const preview=(kind==="message"&&item.source==="chat")||(kind==="comment"&&item.source==="feed-comment")?limpa:
+      (kind==="letter"||item.source==="music-dedication")&&limpa?action+": “"+limpa+"”":
+      item.source==="activity"&&limpa?limpa.charAt(0).toUpperCase()+limpa.slice(1):"";
     data.body=String(item.kind)==="admin_broadcast"?
       String(item.message_preview||"Comunicado do Looply").replace(/\s+/g," ").trim().slice(0,120):
-      kind==="call"?actor+" está ligando por "+(callMode==="video"?"vídeo":"voz"):
+      kind==="call"?data.callerName+" está ligando por "+(callMode==="video"?"vídeo":"voz"):
       preview|| (item.source==="admin_event"&&happenedLabel?action+" · "+happenedLabel:action);
     // All other notification kinds retain generic actions without private text.
-    const message={token:item.fcm_token,data,
-      android:{priority:"HIGH",
-        ttl:kind==="call"?"30s":"86400s"}};
     let ok=false;
-    try{
-      const response=await sendFetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FCM_PROJECT_ID)+"/messages:send",{
-        method:"POST",headers:{authorization:"Bearer "+accessToken,"content-type":"application/json"},
-        body:JSON.stringify({message})
-      });
-      ok=response.ok;
-      // Tokens are opaque. Do not log the response body or a token.
-      if(!ok) {
-        // Log a Firebase error category only; never log destination tokens
-        // or message bodies, even when Google includes them in a response.
-        const detail=await response.json().catch(()=>null);
-        const status=String(detail?.error?.status||"unknown").slice(0,48);
-        console.warn("Looply FCM delivery rejected",response.status,/^[A-Z_]+$/.test(status)?status:"unknown");
-      }
-    }catch{console.warn("Looply FCM network unavailable");}
+    if(item.tipo==="web"){
+      const r=await sendWeb(env,item.fcm_token,data,{sendFetch}).catch(()=>null);
+      ok=Boolean(r?.ok);
+      // endereço cancelado pelo navegador: sai da lista
+      if(r&&(r.status===404||r.status===410))await query(env,"SELECT public.v63_push_morto($1::uuid) AS saiu",[values[2]]).catch(()=>{});
+    }else{
+    const message={token:item.fcm_token,data,
+        android:{priority:"HIGH",
+          ttl:kind==="call"?"30s":"86400s"}};
+      try{
+        const response=await sendFetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FCM_PROJECT_ID)+"/messages:send",{
+          method:"POST",headers:{authorization:"Bearer "+accessToken,"content-type":"application/json"},
+          body:JSON.stringify({message})
+        });
+        ok=response.ok;
+        // Tokens are opaque. Do not log the response body or a token.
+        if(!ok) {
+          // Log a Firebase error category only; never log destination tokens
+          // or message bodies, even when Google includes them in a response.
+          const detail=await response.json().catch(()=>null);
+          const status=String(detail?.error?.status||"unknown").slice(0,48);
+          console.warn("Looply FCM delivery rejected",response.status,/^[A-Z_]+$/.test(status)?status:"unknown");
+          // aplicativo desinstalado ou endereço trocado: o Google avisa, e ele sai da lista
+          if(response.status===404&&JSON.stringify(detail||"").includes("UNREGISTERED"))await query(env,"SELECT public.v63_push_morto($1::uuid) AS saiu",[values[2]]).catch(()=>{});
+        }
+      }catch{console.warn("Looply FCM network unavailable");}
+    }
     await query(env,doneSql,[...values,ok?"sent":"failed"]);
     if(ok)sent++;else failed++;
     }));
@@ -331,7 +377,7 @@ export async function dispatchImmediateCall(env,{
   // checks auth.uid, direct membership, offer age, mode and hangup/answer state.
   let validation;
   try{
-    validation=await authFetch(PUSH_NEON_API+"/rpc/v22_fcm_authorize_call_ring",{
+    validation=await authFetch(PUSH_NEON_API+"/rpc/v63_call_toca",{
       method:"POST",headers:{authorization:bearer,"content-type":"application/json",
         accept:"application/json"},body:JSON.stringify({p_conversation_id:conversation}),
       signal:AbortSignal.timeout(2500)
@@ -412,7 +458,7 @@ export async function runPendingWork(env,{
 // Called by the app after a real action, while Neon is already awake.
 // Any valid Looply session may ask; nobody chooses recipients or content.
 const DRAIN_GAP_MS=10000;
-let lastDrainAt=0;
+let lastDrainAt=0,marcada=false;
 export async function dispatchActivityDrain(env,{
   request,ctx,authFetch=fetch,work=runPendingWork,now=Date.now
 }={}){
@@ -428,8 +474,11 @@ export async function dispatchActivityDrain(env,{
   const bearer=request.headers.get("authorization")||"";
   if(!/^Bearer [A-Za-z0-9_.-]{32,8192}$/.test(bearer))
     return Response.json({error:"login_required"},{status:401,headers:cors});
-  if(now()-lastDrainAt<DRAIN_GAP_MS)
+  if(now()-lastDrainAt<DRAIN_GAP_MS){
+    // já houve uma rodada agora há pouco: marca só mais uma para daqui a instantes, com tudo que chegou nesse meio-tempo
+    if(!marcada&&ctx?.waitUntil){marcada=true;ctx.waitUntil(new Promise(r=>setTimeout(r,Math.max(500,DRAIN_GAP_MS-(now()-lastDrainAt)))).then(()=>{marcada=false;lastDrainAt=now();return work(env);}));}
     return Response.json({accepted:false,throttled:true},{headers:cors});
+  }
   let profile;
   try{
     profile=await authFetch(PUSH_NEON_API+"/v3_self_profile?select=id&limit=1",{

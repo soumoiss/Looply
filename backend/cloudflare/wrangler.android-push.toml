@@ -7,6 +7,8 @@ workers_dev = true
 
 [vars]
 FCM_PROJECT_ID = "looplyv3"
+# chave pública das notificações no navegador; a privada é um segredo do próprio serviço (VAPID_PRIVATE_KEY)
+VAPID_PUBLIC_KEY = "BIvUGyGkRqFa6fmJEDwEfpesPVpwLYjU9HOa8PYMhlmkA8kHu7q0MF_amAVmjcvQy-NrfGSGueBMmBPCMXXNN-0"
 
 [triggers]
 # Neon sleeps after five idle minutes. A one-minute clock kept it awake 24/7

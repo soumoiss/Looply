@@ -103,5 +103,14 @@ ok("tela de chamada", any("IncomingCallActivity" in t for t in topo())); diz("te
 if not toca("Recusar", espera=6):
     w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]); dpi = int(re.findall(r"(\d+)", sh("wm density"))[-1]) / 160; sh(f"input tap {int(w/2-88*dpi)} {int(h-144*dpi)}")
 time.sleep(3); foto("8-depois"); ok("recusar fecha", not any("IncomingCallActivity" in t for t in topo()), topo())
+# notificações com o aplicativo fechado: cada assunto chega pelo mesmo caminho do Google e aparece na barra do celular
+sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS"); sh("input keyevent KEYCODE_HOME"); time.sleep(2); sh(f"am kill {P}"); U = "11111111-1111-4111-8111-1111111111"
+AVISOS = [("message", "Sofia Mar · Sábado", "bora pra praia?", "looply_messages_v2"), ("letter", "Davi Rocha", "Enviou uma carta para você", "looply_letters_v1"), ("story", "Nina Alves", "Publicou um Why Now", "looply_whynow_v1"), ("dedication", "Theo Lins", "Dedicou uma música para você", "looply_music_v1"), ("game", "Gabi Reis", "Chamou você para jogar", "looply_games_v1"), ("follow", "Rafa Nunes", "Começou a seguir você", "looply_activity"), ("like", "Bia Campos", "Curtiu sua publicação", "looply_activity")]
+def manda(i, k, t, c, x=""): return sh(f"am broadcast -a com.google.android.c2dm.intent.RECEIVE -n {P}/com.google.firebase.iid.FirebaseInstanceIdReceiver --es google.message_id prova{i}-{int(time.time())} --es kind {k} --es title '{t}' --es body '{c}' --es conversationId {U}{i:02d} --es resourceId {U}{i:02d} {x}")
+for i, (k, t, c, canal) in enumerate(AVISOS): manda(i, k, t, c); time.sleep(1.5)
+time.sleep(4); barra = sh("dumpsys notification --noredact")
+for k, t, c, canal in AVISOS: ok("notificação de " + k, t in barra and canal in barra)
+sh("cmd statusbar expand-notifications"); time.sleep(3); foto("9-avisos"); sh("cmd statusbar collapse"); time.sleep(1)
+manda(40, "call", "Chamada de vídeo", "Sofia Mar está ligando", "--es callerName 'Sofia Mar · Sábado' --es callMode video"); time.sleep(4); foto("10-chamada-aviso"); ok("chamada com o aplicativo fechado", "looply_calls_v2" in sh("dumpsys notification --noredact"))
 log = sh("logcat -d -v brief AndroidRuntime:E *:S"); ok("nenhuma queda", "FATAL EXCEPTION" not in log or P not in log, log[-900:])
 diz("erros da página", pg.erros[:10]); diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)
