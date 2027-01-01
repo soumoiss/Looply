@@ -226,7 +226,7 @@ BEGIN
   IF NOT coalesce(public.v3_self_is_admin(), false) THEN RAISE EXCEPTION 'admin_forbidden' USING ERRCODE = '42501'; END IF;
   UPDATE public.app_settings SET member_invites = coalesce(p_enabled, true), updated_at = pg_catalog.now();
   INSERT INTO public.looply_admin_audit_events (actor_id, action, resource_type, purpose, metadata)
-    VALUES (public.looply_legacy_uid(), 'member_invites_update', 'app_settings', 'Convites de membros', pg_catalog.jsonb_build_object('enabled', p_enabled));
+    VALUES (public.looply_legacy_uid(), 'member_invites_update', 'app_settings', 'Convites de membros ligados ou desligados no painel', pg_catalog.jsonb_build_object('enabled', p_enabled));
   RETURN true;
 END $function$;
 REVOKE ALL ON FUNCTION public.v60_set_member_invites(boolean) FROM PUBLIC;
@@ -387,6 +387,15 @@ GRANT EXECUTE ON FUNCTION public.v60_rooms() TO authenticated;
 
 -- ---------- 6. Pulso: diz só o que mudou, em poucos bytes ----------
 -- O aplicativo compara estas marcas e recarrega apenas a parte que mudou. Nenhum conteúdo é devolvido.
+-- Cartas que a pessoa recebeu e ainda não abriu.
+CREATE OR REPLACE FUNCTION public.v60_unread_letters() RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT coalesce(pg_catalog.array_agg(l.id), ARRAY[]::uuid[]) FROM public.community_letters l
+   WHERE l.recipient_id = public.looply_legacy_uid() AND l.sender_id IS DISTINCT FROM l.recipient_id
+     AND NOT EXISTS (SELECT 1 FROM public.looply_community_letter_reads r WHERE r.letter_id = l.id AND r.reader_id = l.recipient_id)
+$$;
+REVOKE ALL ON FUNCTION public.v60_unread_letters() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.v60_unread_letters() TO authenticated;
+
 CREATE OR REPLACE FUNCTION public.v60_pulse() RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $function$
 DECLARE eu uuid := public.looply_legacy_uid(); cs uuid[]; r jsonb;
 BEGIN
@@ -407,7 +416,7 @@ BEGIN
     ('avisos', (SELECT concat_ws(',', count(*), max(n.created_at), count(*) FILTER (WHERE n.read_at IS NULL)) FROM public.notifications n WHERE n.recipient_id = eu)),
     ('cartas', (SELECT concat_ws('|',
       (SELECT concat_ws(',', count(*), max(x.created_at)) FROM public.community_letters x WHERE x.sender_id = eu OR x.recipient_id = eu),
-      (SELECT concat_ws(',', count(*), max(x.created_at), count(*) FILTER (WHERE x.read_at IS NULL)) FROM public.letter_event_notifications x WHERE x.recipient_id = eu),
+      (SELECT concat_ws(',', count(*), max(x.read_at)) FROM public.looply_community_letter_reads x WHERE x.reader_id = eu),
       (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.scheduled_letters x WHERE x.sender_id = eu),
       (SELECT concat_ws(',', count(*), max(x.imported_at)) FROM public.archived_cards x WHERE x.recipient_id = eu)))),
     ('feed', (SELECT concat_ws('|',
@@ -435,7 +444,9 @@ BEGIN
       (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.music_library x), (SELECT concat_ws(',', count(*), max(x.created_at)) FROM public.music_dedications x),
       (SELECT concat_ws(',', count(*), max(x.created_at), count(*) FILTER (WHERE x.visibility = 'private')) FROM public.music_comments x), (SELECT concat_ws(',', count(*), max(x.created_at)) FROM public.music_page_comments x), (SELECT concat_ws(',', count(*), max(x.created_at)) FROM public.music_track_comments x)))),
     ('jogos', (SELECT concat_ws('|',
-      (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.looply_ttt_games x WHERE x.conversation_id = ANY (cs)), (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.looply_gartic_games x WHERE x.conversation_id = ANY (cs))))),
+      (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.looply_ttt_games x WHERE x.conversation_id = ANY (cs)), (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.looply_gartic_games x WHERE x.conversation_id = ANY (cs)),
+      (SELECT concat_ws(',', count(*), sum(p.score), max(p.joined_at)) FROM public.looply_gartic_players p JOIN public.looply_gartic_games x ON x.id = p.game_id WHERE x.conversation_id = ANY (cs)),
+      (SELECT concat_ws(',', count(*), max(i.updated_at)) FROM public.looply_gartic_invites i WHERE i.user_id = eu OR i.invited_by = eu)))),
     ('geral', (SELECT concat_ws('|',
       (SELECT concat_ws(',', count(*), max(x.updated_at)) FROM public.profiles x), (SELECT max(x.updated_at) FROM public.app_settings x), (SELECT max(x.updated_at) FROM public.looply_admin_feature_flags x),
       (SELECT concat_ws(',', count(*), max(x.created_at), count(*) FILTER (WHERE x.is_active)) FROM public.global_announcements x), (SELECT count(*) FROM public.secret_messages x WHERE x.recipient_id = eu AND NOT x.is_read))))
@@ -445,7 +456,7 @@ BEGIN
     'n', pg_catalog.jsonb_build_object(
       'chat', (SELECT count(DISTINCT x.conversation_id) FROM public.chat_notifications x WHERE x.user_id = eu AND x.read_at IS NULL),
       'avisos', (SELECT count(*) FROM public.notifications x WHERE x.recipient_id = eu AND x.read_at IS NULL),
-      'cartas', (SELECT count(*) FROM public.letter_event_notifications x WHERE x.recipient_id = eu AND x.read_at IS NULL)),
+      'cartas', pg_catalog.cardinality(public.v60_unread_letters())),
     'chat', (SELECT coalesce(pg_catalog.jsonb_agg(z ORDER BY z.em DESC), '[]'::jsonb) FROM (
         SELECT x.id, x.conversation_id AS c, m.sender_id AS de, pg_catalog.left(m.body, 180) AS texto, x.created_at AS em,
           (SELECT k.mime_type FROM public.chat_media k WHERE k.message_id = m.id LIMIT 1) AS tipo, EXISTS (SELECT 1 FROM public.chat_sticker_messages k WHERE k.message_id = m.id) AS figura,
@@ -454,7 +465,7 @@ BEGIN
     'avisos', (SELECT coalesce(pg_catalog.jsonb_agg(z ORDER BY z.em DESC), '[]'::jsonb) FROM (
         SELECT x.id, x.actor_id AS de, x.kind AS tipo, x.resource_id AS alvo, x.preview AS texto, x.created_at AS em FROM public.notifications x WHERE x.recipient_id = eu AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 6) z),
     'cartas', (SELECT coalesce(pg_catalog.jsonb_agg(z ORDER BY z.em DESC), '[]'::jsonb) FROM (
-        SELECT x.id, x.sender_id AS de, x.letter_id AS carta, x.created_at AS em FROM public.letter_event_notifications x WHERE x.recipient_id = eu AND x.read_at IS NULL ORDER BY x.created_at DESC LIMIT 6) z),
+        SELECT x.id, x.sender_id AS de, x.id AS carta, x.created_at AS em FROM public.community_letters x WHERE x.id = ANY (public.v60_unread_letters()) ORDER BY x.created_at DESC LIMIT 6) z),
     'liga', (SELECT coalesce(max(e.id), 0) FROM looply_migration.call_signal_events e WHERE e.conversation_id = ANY (cs) AND e.sender_id <> eu AND e.created_at > pg_catalog.now() - interval '50 seconds'),
     'digita', (SELECT coalesce(pg_catalog.jsonb_agg(DISTINCT t.conversation_id), '[]'::jsonb) FROM public.chat_typing_state t WHERE t.conversation_id = ANY (cs) AND t.user_id <> eu AND t.last_typed_at > pg_catalog.now() - interval '9 seconds'));
 END $function$;
@@ -479,16 +490,16 @@ CREATE POLICY v60_favoritas ON public.conversation_favorites FOR ALL TO authenti
 
 -- ---------- Cartas ----------
 -- A carta agendada leva papel, letra, tinta e anexos; ela nasce com o mesmo número usado para cifrar os anexos.
-ALTER TABLE public.scheduled_letters ADD COLUMN IF NOT EXISTS letter_id uuid;
+ALTER TABLE public.scheduled_letters ADD COLUMN IF NOT EXISTS carta_id uuid;
 ALTER TABLE public.scheduled_letters ADD COLUMN IF NOT EXISTS model_style jsonb;
 ALTER TABLE public.scheduled_letters ADD COLUMN IF NOT EXISTS attachments jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE OR REPLACE FUNCTION public.looply_copy_scheduled_letter_seal() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $function$
 DECLARE s record;
 BEGIN
-  SELECT x.seal, x.model_style, x.attachments, x.letter_id INTO s FROM public.scheduled_letters x
+  SELECT x.seal, x.model_style, x.attachments, x.carta_id INTO s FROM public.scheduled_letters x
    WHERE x.id = NEW.scheduled_letter_id AND x.sender_id = NEW.sender_id AND x.recipient_id = NEW.recipient_id;
   IF NOT FOUND THEN RETURN NEW; END IF;
-  IF s.letter_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.community_letters c WHERE c.id = s.letter_id) THEN NEW.id := s.letter_id; END IF;
+  IF s.carta_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.community_letters c WHERE c.id = s.carta_id) THEN NEW.id := s.carta_id; END IF;
   IF s.model_style IS NOT NULL THEN NEW.model_style := coalesce(NEW.model_style, '{}'::jsonb) || s.model_style; END IF;
   IF pg_catalog.jsonb_typeof(s.attachments) = 'array' AND pg_catalog.jsonb_array_length(s.attachments) > 0 THEN NEW.attachments := s.attachments; END IF;
   IF s.seal IS NOT NULL THEN NEW.model_style := coalesce(NEW.model_style, '{}'::jsonb) || pg_catalog.jsonb_build_object('seal', s.seal); END IF;
@@ -507,7 +518,7 @@ BEGIN
     alvo := public.v29_create_scheduled_letter(p_request_id, p_recipient_id, p_subject, p_body, p_is_protected, p_password_salt, p_password_iv, p_password_ciphertext, p_password_hint, p_deliver_at, p_seal);
   ELSIF NOT public.v29_update_scheduled_letter(p_id, p_recipient_id, p_subject, p_body, p_is_protected, p_password_salt, p_password_iv, p_password_ciphertext, p_password_hint, p_deliver_at, p_seal) THEN
     RAISE EXCEPTION 'scheduled_letter_unavailable' USING ERRCODE = '42501'; END IF;
-  UPDATE public.scheduled_letters x SET letter_id = coalesce(p_letter_id, x.letter_id), model_style = coalesce(p_model_style, x.model_style), attachments = coalesce(p_attachments, '[]'::jsonb)
+  UPDATE public.scheduled_letters x SET carta_id = coalesce(p_letter_id, x.carta_id), model_style = coalesce(p_model_style, x.model_style), attachments = coalesce(p_attachments, '[]'::jsonb)
    WHERE x.id = alvo AND x.sender_id = eu AND x.status IN ('scheduled', 'failed');
   RETURN alvo;
 END $function$;
@@ -525,6 +536,8 @@ BEGIN
     RAISE EXCEPTION 'Só quem escreveu altera a carta' USING ERRCODE = '42501'; END IF;
   RETURN NEW;
 END $function$;
+DROP TRIGGER IF EXISTS community_letters_guard_sender_update ON public.community_letters;
+CREATE TRIGGER community_letters_guard_sender_update BEFORE UPDATE ON public.community_letters FOR EACH ROW EXECUTE FUNCTION public.guard_community_letter_sender_update();
 
 -- ---------- Galeria: quem vê ----------
 -- O dono decide nas próprias fotos, antes ou depois de publicar; a administração, em todas.
@@ -552,6 +565,7 @@ DO $$ DECLARE r record; eu text := '(SELECT public.looply_legacy_uid())'; BEGIN
     ('letter_event_notifications', 'v60_carta_lida', 'UPDATE', 'recipient_id'),
     ('music_comments', 'v60_comentario_corrige', 'UPDATE', 'author_id'), ('music_comments', 'v60_comentario_apaga', 'DELETE', 'author_id'),
     ('music_library', 'v60_musica_corrige', 'UPDATE', 'owner_id'),
+    ('music_track_comments', 'v60_faixa_apaga', 'DELETE', 'author_id'), ('music_page_comments', 'v60_pagina_apaga', 'DELETE', 'author_id'), ('admin_music_track_comments', 'v60_faixa_adm_apaga', 'DELETE', 'author_id'),
     ('notifications', 'v60_aviso_apaga', 'DELETE', 'recipient_id')) x(tabela, nome, op, dono)
   LOOP
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = r.tabela AND c.column_name = r.dono);
@@ -559,10 +573,100 @@ DO $$ DECLARE r record; eu text := '(SELECT public.looply_legacy_uid())'; BEGIN
     EXECUTE format('CREATE POLICY %I ON public.%I FOR %s TO authenticated USING (%I = %s)%s', r.nome, r.tabela, r.op, r.dono, eu, CASE WHEN r.op = 'UPDATE' THEN format(' WITH CHECK (%I = %s)', r.dono, eu) ELSE '' END);
   END LOOP;
 END $$;
-GRANT DELETE ON public.gallery_media_descriptions, public.music_comments, public.notifications TO authenticated;
+GRANT DELETE ON public.gallery_media_descriptions, public.music_comments, public.notifications, public.music_track_comments, public.music_page_comments, public.admin_music_track_comments TO authenticated;
+-- a administração modera os comentários das músicas
+DO $$ DECLARE t text; BEGIN FOREACH t IN ARRAY ARRAY['music_track_comments', 'music_page_comments', 'admin_music_track_comments', 'music_comments'] LOOP
+  EXECUTE format('DROP POLICY IF EXISTS v60_modera ON public.%I', t); EXECUTE format('CREATE POLICY v60_modera ON public.%I FOR DELETE TO authenticated USING ((SELECT coalesce(public.v3_self_is_admin(), false)))', t);
+END LOOP; END $$;
 GRANT UPDATE (read_at) ON public.letter_event_notifications TO authenticated;
 GRANT UPDATE (body, visibility) ON public.music_comments TO authenticated;
 GRANT UPDATE (title, artist, listen_url, note, updated_at) ON public.music_library TO authenticated;
+
+-- A administração é reconhecida pelo papel da conta, não mais pelo @ fixo: assim ela também pode trocar de @.
+CREATE OR REPLACE FUNCTION public.v60_admin_id() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT p.id FROM neon_auth."user" u JOIN looply_migration.verified_identity_links l ON l.neon_user_id = u.id JOIN public.profiles p ON p.id = l.legacy_user_id
+   WHERE u.role = 'admin' AND NOT coalesce(u.banned, false) ORDER BY (p.username = 'peixinho') DESC, p.created_at LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION public.v60_admin_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.v60_admin_id() TO authenticated;
+DO $x$ DECLARE f record; d text; n text; BEGIN
+  FOR f IN SELECT p.oid FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND p.proname <> 'v60_admin_id' AND p.prosrc ~* 'username\)?\s*=\s*''peixinho''' LOOP
+    d := pg_catalog.pg_get_functiondef(f.oid);
+    n := pg_catalog.regexp_replace(d, '(pg_catalog\.)?lower\((\w+)\.username\)\s*=\s*''peixinho''', '\2.id = public.v60_admin_id()', 'g');
+    n := pg_catalog.regexp_replace(n, '(pg_catalog\.)?lower\(username\)\s*=\s*''peixinho''', 'id = public.v60_admin_id()', 'g');
+    n := pg_catalog.regexp_replace(n, 'target_username\s*=\s*''peixinho''', 'target_id = public.v60_admin_id()', 'g');
+    n := pg_catalog.regexp_replace(n, '(\w+)\.username\s*=\s*''peixinho''', '\1.id = public.v60_admin_id()', 'g');
+    n := pg_catalog.regexp_replace(n, '\musername\s*=\s*''peixinho''', 'id = public.v60_admin_id()', 'g');
+    IF n <> d THEN EXECUTE n; END IF;
+  END LOOP;
+END $x$;
+-- Cada pessoa pode trocar a própria playlist (antes só a administração).
+CREATE OR REPLACE FUNCTION public.v6_guard_playlist_url_update() RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $function$
+BEGIN
+  IF NEW.playlist_url IS DISTINCT FROM OLD.playlist_url AND NEW.id IS DISTINCT FROM (SELECT public.looply_legacy_uid())
+     AND NOT coalesce((SELECT public.v3_self_is_admin()), false) THEN
+    RAISE EXCEPTION 'Only administrators may change playlist URL' USING ERRCODE = '42501'; END IF;
+  RETURN NEW;
+END $function$;
+-- As playlists que só existiam dentro do aplicativo antigo passam a ficar no perfil de cada pessoa.
+DO $x$ DECLARE t name; BEGIN
+  SELECT g.tgname INTO t FROM pg_catalog.pg_trigger g WHERE g.tgrelid = 'public.profiles'::regclass AND g.tgfoid = 'public.v6_guard_playlist_url_update()'::regprocedure;
+  IF t IS NOT NULL THEN EXECUTE pg_catalog.format('ALTER TABLE public.profiles DISABLE TRIGGER %I', t); END IF;
+  UPDATE public.profiles p SET playlist_url = 'https://www.youtube.com/playlist?list=' || x.lista FROM (VALUES ('misol', 'PLUZFdmgmipvI'), ('yara', 'PLCn4CAsA_tiM'), ('patati', 'PLE0tcB0gaSzM'), ('peixinho', 'PLD5PXwJcU-Sg')) AS x(nome, lista)
+    WHERE p.username = x.nome AND coalesce(p.playlist_url, '') = '';
+  IF t IS NOT NULL THEN EXECUTE pg_catalog.format('ALTER TABLE public.profiles ENABLE TRIGGER %I', t); END IF;
+END $x$;
+
+-- Registro sem as consultas automáticas e o movimento dos últimos sete dias, para o painel.
+CREATE OR REPLACE FUNCTION public.v60_admin_audit() RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $function$
+BEGIN
+  IF NOT coalesce(public.v3_self_is_admin(), false) THEN RAISE EXCEPTION 'admin_forbidden' USING ERRCODE = '42501'; END IF;
+  RETURN (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', a.id, 'action', a.action, 'actor_id', a.actor_id, 'created_at', a.created_at) ORDER BY a.created_at DESC), '[]'::jsonb)
+    FROM (SELECT * FROM public.looply_admin_audit_events WHERE action <> 'read' AND action !~ '(_list|stats|heatmap|health|safe_query|status|check_availability)$' ORDER BY created_at DESC LIMIT 200) a);
+END $function$;
+REVOKE ALL ON FUNCTION public.v60_admin_audit() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.v60_admin_audit() TO authenticated;
+CREATE OR REPLACE FUNCTION public.v60_admin_week() RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $function$
+BEGIN
+  IF NOT coalesce(public.v3_self_is_admin(), false) THEN RAISE EXCEPTION 'admin_forbidden' USING ERRCODE = '42501'; END IF;
+  RETURN (SELECT pg_catalog.jsonb_agg((SELECT count(*) FROM public.posts p WHERE p.created_at <= pg_catalog.now() - d * interval '1 day' AND p.created_at > pg_catalog.now() - (d + 1) * interval '1 day') ORDER BY d DESC) FROM pg_catalog.generate_series(0, 6) d);
+END $function$;
+REVOKE ALL ON FUNCTION public.v60_admin_week() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.v60_admin_week() TO authenticated;
+
+-- Registro da administração: a função parava com erro ao ler "audit" e "profiles".
+DO $x$ DECLARE d text := pg_catalog.pg_get_functiondef('public.v12_admin_read(text,uuid,integer,text)'::regprocedure); n text; BEGIN
+  IF d !~ 'ELSE NULL;\s*END CASE;\s*IF p_resource' THEN
+    n := pg_catalog.regexp_replace(d, '\mEND CASE;(\s*)IF p_resource = ''audit'' THEN', 'ELSE NULL; END CASE;\1IF p_resource = ''audit'' THEN');
+    IF n <> d THEN EXECUTE n; END IF;
+  END IF;
+END $x$;
+
+-- Corrigir uma carta antiga sem dica de senha parava com erro: a dica guardada agora permanece.
+DO $x$ DECLARE d text := pg_catalog.pg_get_functiondef('public.v12_admin_action(text,jsonb)'::regprocedure); n text; BEGIN
+  n := pg_catalog.replace(d, 'password_hint=nullif(patch->>''password_hint'','''')', 'password_hint=coalesce(patch->>''password_hint'',password_hint,'''')');
+  IF n <> d THEN EXECUTE n; END IF;
+END $x$;
+-- Excluir conta parava com erro: o nome da variável era igual ao da coluna.
+DO $x$ DECLARE d text := pg_catalog.pg_get_functiondef('public.v53_admin_account_action(text,jsonb)'::regprocedure); n text; BEGIN
+  n := pg_catalog.regexp_replace(d, 'WHERE legacy_user_id\s*=\s*target_id AND neon_user_id\s*=\s*neon_user_id', 'WHERE legacy_user_id = target_id');
+  IF n <> d THEN EXECUTE n; END IF;
+END $x$;
+-- Trocar a senha de uma carta antiga sabendo a senha atual: a função existia, mas ninguém tinha permissão de usar (ela mesma confere se é a administração).
+GRANT EXECUTE ON FUNCTION public.v13_admin_change_archived_card_password(uuid, text, text, text) TO authenticated;
+
+-- Carta antiga pode ser guardada para qualquer pessoa (antes só três nomes eram aceitos).
+ALTER TABLE public.archived_cards DROP CONSTRAINT IF EXISTS archived_cards_original_file_check;
+ALTER TABLE public.archived_cards ADD CONSTRAINT archived_cards_original_file_check CHECK (original_file ~* '^[a-z0-9_]{3,30}carta(privada)?[0-9]+\.txt$');
+DO $x$ DECLARE d text := pg_catalog.pg_get_functiondef('public.v12_admin_import_card(jsonb)'::regprocedure); n text; BEGIN
+  n := pg_catalog.replace(d, '^(misol|patati|yara)carta', '^[a-z0-9_]{3,30}carta');
+  n := pg_catalog.replace(n, 'nullif(v_card->>''password_hint'','''')', 'coalesce(v_card->>''password_hint'','''')');
+  IF n <> d THEN EXECUTE n; END IF;
+END $x$;
+
+-- Quem viu o Why Now: a função que registra já esperava estas colunas, mas elas nunca foram criadas e nenhuma visualização era guardada.
+ALTER TABLE public.story_views ADD COLUMN IF NOT EXISTS last_viewed_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE public.story_views ADD COLUMN IF NOT EXISTS view_count integer NOT NULL DEFAULT 1;
 
 -- Jogo da Velha: o convite usava um cálculo que o banco não tem para esse tipo de número e sempre falhava.
 DO $$ DECLARE d text; BEGIN
@@ -571,6 +675,11 @@ DO $$ DECLARE d text; BEGIN
     EXECUTE replace(d, 'max(CASE WHEN user_id<>actor THEN user_id END)', '(pg_catalog.array_agg(user_id) FILTER (WHERE user_id<>actor))[1]');
   END IF;
 EXCEPTION WHEN undefined_function THEN NULL; END $$;
+
+-- Bloqueios: cada pessoa lê a própria lista; quem foi bloqueado não descobre.
+GRANT SELECT ON public.chat_user_blocks TO authenticated;
+DROP POLICY IF EXISTS v60_meus_bloqueios ON public.chat_user_blocks;
+CREATE POLICY v60_meus_bloqueios ON public.chat_user_blocks FOR SELECT TO authenticated USING (user_id = (SELECT public.looply_legacy_uid()));
 
 -- O histórico do @ só muda pela função acima.
 DO $$ DECLARE f regprocedure; BEGIN

@@ -321,6 +321,16 @@ async function spotifySearch(request, headers) {
     return json({ error: error?.spotifyCode || "spotify_search_unavailable" }, 503, headers);
   }
 }
+// Entrega o arquivo de um endereço assinado com licença para o aplicativo desenhar ou salvar. Só aceita endereços do próprio depósito.
+async function pipeSigned(request,headers) {
+  let target; try { target = new URL(new URL(request.url).searchParams.get("u") || ""); } catch { return json({error:"invalid_request"},400,headers); }
+  const home = new URL(process.env.AWS_ENDPOINT_URL_S3), bucket = target.pathname.slice(home.pathname.replace(/\/$/,"").length).split("/")[1];
+  if (target.protocol !== "https:" || target.host !== home.host || target.username || target.password || !BUCKETS.includes(bucket) || !/^[a-f0-9]{64}$/.test(target.searchParams.get("X-Amz-Signature") || "")) return json({error:"invalid_request"},400,headers);
+  const upstream = await fetch(target.href,{method:"GET",redirect:"error",cache:"no-store"}).catch(() => null);
+  if (!upstream?.ok) return json({error:"object_unavailable"},upstream?.status===404?404:upstream?403:502,headers);
+  const type = (upstream.headers.get("content-type")||"application/octet-stream").split(";")[0].trim().toLowerCase(), length = upstream.headers.get("content-length");
+  return new Response(upstream.body,{status:200,headers:{...headers,"content-type":/html|xml|javascript/.test(type)?"application/octet-stream":type,"cache-control":"private, max-age=86400","x-content-type-options":"nosniff",...(length?{"content-length":length}:{})}});
+}
 export default { async fetch(request) {
   const origin = request.headers.get("origin") || "", headers = cors(origin === allowedOrigin ? origin : "null");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
@@ -339,6 +349,8 @@ export default { async fetch(request) {
   }
   if (origin !== allowedOrigin) return json({ error: "origin_not_allowed" }, 403, headers);
   if (![process.env.NEON_DATA_API_URL, process.env.AWS_ENDPOINT_URL_S3, process.env.AWS_ACCESS_KEY_ID, process.env.AWS_SECRET_ACCESS_KEY, process.env.AWS_REGION].every(Boolean)) return json({ error: "storage_not_configured" }, 503, headers);
+  // O endereço assinado já prova a permissão: ele só é entregue depois da conferência no banco.
+  if (new URL(request.url).pathname.endsWith("/storage/pipe") && request.method === "GET") return pipeSigned(request,headers);
   const profileId = await identity(request); if (!profileId) return json({ error: "unauthorized" }, 401, headers);
   if (new URL(request.url).pathname.endsWith("/youtube/playlist") && request.method === "GET") return youtubePlaylist(request,headers);
   if (new URL(request.url).pathname.endsWith("/spotify/search") && request.method === "GET") return spotifySearch(request,headers);
