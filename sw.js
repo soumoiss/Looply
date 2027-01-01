@@ -1,6 +1,14 @@
 // Notificações e limpeza das versões antigas. As telas vêm sempre da rede: cada publicação tem a própria pasta.
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(k => /^looply-(shell|pages)-/.test(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener("activate", e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(k => /^looply-(shell|pages)-/.test(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()).then(() => atualiza())));
+// quem ainda está numa tela antiga passa para a de agora; sem esperar, porque a tela nova só abre depois que este arquivo assume
+async function atualiza() { const l = await self.clients.matchAll({ type: "window" }); for (const c of l) if (/(?<!\/share)\.html$/.test(new URL(c.url).pathname)) c.navigate(self.registration.scope).catch(() => {}); }
+// Os aplicativos 3.x trazem uma cópia das telas dentro do APK: por aqui elas passam a vir do site no ar, que mostra a tela de atualizar.
+const COPIA = /; wv\)/.test(navigator.userAgent) && !/Looply\//.test(navigator.userAgent), NO_AR = /^(?:(?:a|app|icone)\/.+|[\w-]+\.html|(?:apk|versao)\.json|manifest[\w.-]*)?$/;
+self.addEventListener("fetch", e => {
+  const r = e.request, u = new URL(r.url), b = new URL(self.registration.scope); if (!COPIA || r.method !== "GET" || u.origin !== b.origin || !u.pathname.startsWith(b.pathname) || !NO_AR.test(u.pathname.slice(b.pathname.length))) return;
+  e.respondWith(r.mode === "navigate" ? fetch(u.href, { cache: "no-cache" }).then(x => x.ok ? x : fetch(b.href, { cache: "no-cache" })) : fetch(r));
+});
 // conteúdo compartilhado por outros aplicativos com o Looply instalado
 async function receber(req) {
   try {
