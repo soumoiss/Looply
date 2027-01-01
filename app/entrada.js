@@ -7,7 +7,7 @@ const T = window.LooplyTeste, limpo = u => u.trim().toLowerCase().normalize("NFD
 // contas antigas em que o @ e o nome de entrada são diferentes
 const ANTIGAS = { eukeiliane: "keilageo", angel0v: "angeloeng", angelo: "angeloeng" }, MAIL = u => { const n = limpo(u); return n.includes("@") ? n : (ANTIGAS[n] || n) + "@loooply.app"; };
 export const inviteLink = code => new URL("./", location.href.split("#")[0]).href + "#/convite/" + code;
-const mosaic = () => { const l = parede(), col = l => h`<div>${[...l, ...l].map(i => h`<img alt="" src="${i}">`)}</div>`; return h`<div class="mosaic" aria-hidden="true">${[0, 1, 2].map(c => col(l.filter((_, i) => i % 3 === c)))}</div>`; };
+const mosaic = () => { const l = parede(), col = l => h`<div>${[...l, ...l].map(i => h`<img alt="" src="${i}">`)}</div>`; return h`<div class="mosaic" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map(c => { const f = l.filter((_, i) => i % 3 === c % 3); return col(c > 2 ? [...f.slice(2), ...f.slice(0, 2)] : f); })}</div>`; };
 
 export function authScreen(start, code = "") {
   $("#auth")?.remove(); const el = node(`<section id="auth"></section>`); $("#app").append(el); let mode = code ? "convite" : "entrar", info = null, okName = null, seq = 0;
