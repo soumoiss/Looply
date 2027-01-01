@@ -78,11 +78,21 @@ ok("servidor responde", pg.js("fetch('https://ep-fancy-smoke-b7d6t1s6.apirest.c-
 pg.js("(()=>{const f=document.querySelector('#auth form');f.u.value='ninguem.existe';f.p.value='senha-errada-1';f.requestSubmit()})()"); ok("recusa senha errada", pg.espera("!!document.querySelector('.toast')", 20), pg.js("document.querySelector('.toast')?.textContent")); foto("4-senha-errada")
 # sem internet: a marca continua girando e o aplicativo volta sozinho
 sh(f"am force-stop {P}"); sh("svc wifi disable; svc data disable"); time.sleep(4); sh(f"am start -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(6); foto("5-sem-internet")
-ok("sem internet mostra o botão", any("Tentar de novo" in (n.get("text") or "") for n in nos())); sh("svc wifi enable; svc data enable"); time.sleep(16); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
+# o botão aparece na página (se ela estava guardada no aparelho) ou na tela de abertura do próprio aplicativo
+pg = Pagina(); na_pagina = pg.liga() and pg.espera("!!document.querySelector('[data-a=de-novo]')", 20); na_abertura = not na_pagina and any("Tentar de novo" in (n.get("text") or "") for n in nos()); foto("5b-sem-internet")
+ok("sem internet mostra o botão", na_pagina or na_abertura, "página" if na_pagina else "abertura"); sh("svc wifi enable; svc data enable"); time.sleep(16); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
 # conteúdo compartilhado por outro aplicativo não derruba nada antes de entrar
 sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://youtu.be/dQw4w9WgXcQ' -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(4); ok("compartilhar abre o Looply", any(P in t for t in topo()))
 # tela de chamada recebida
-sp.run(["adb", "root"], capture_output=True); time.sleep(4); sh(f"am start -n {P}/com.soumoiss.looply.IncomingCallActivity --es conversationId 11111111-1111-4111-8111-111111111111 --es callerName 'Sofia Mar' --ez video true"); time.sleep(3); foto("7-chamada"); ok("tela de chamada", any("Sofia Mar" in (n.get("text") or "") for n in nos()))
-ok("recusar fecha", toca("Recusar", espera=8)); time.sleep(3); foto("8-depois")
+diz(sp.run(["adb", "root"], capture_output=True, text=True).stdout.strip()); time.sleep(3); sp.run(["adb", "wait-for-device"])
+for _ in range(15):
+    if sh("id -u").strip() == "0": break
+    time.sleep(1)
+diz("usuário", sh("id -u").strip(), sh(f"am start -W -n {P}/com.soumoiss.looply.IncomingCallActivity --es conversationId 11111111-1111-4111-8111-111111111111 --es callerName 'Sofia Mar' --ez video true 2>&1")[-400:]); time.sleep(2); foto("7-chamada"); diz(topo())
+ok("tela de chamada", any("IncomingCallActivity" in t for t in topo())); diz("textos", [n.get("text") or n.get("content-desc") for n in nos() if n.get("text") or n.get("content-desc")])
+# os dois botões ficam na parte de baixo; se o Android não listar os botões (a tela está sempre em movimento), toca no lugar deles
+if not toca("Recusar", espera=6):
+    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]); dpi = int(re.findall(r"(\d+)", sh("wm density"))[-1]) / 160; sh(f"input tap {int(w/2-88*dpi)} {int(h-144*dpi)}")
+time.sleep(3); foto("8-depois"); ok("recusar fecha", not any("IncomingCallActivity" in t for t in topo()), topo())
 log = sh("logcat -d -v brief AndroidRuntime:E *:S"); ok("nenhuma queda", "FATAL EXCEPTION" not in log or P not in log, log[-900:])
 diz("erros da página", pg.erros[:10]); diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)

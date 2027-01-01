@@ -38,11 +38,11 @@ jobs:
         run: |
           set -euo pipefail
           T="$ANDROID_HOME/build-tools/36.0.0"; "$T/apksigner" verify --verbose Looply.apk
-          gh release download android-v3.0.9-reels-autoplay-20261110 -p '*.apk' -D antes
+          gh release download android-v3.0.16-preview-download-20261110 -p '*.apk' -D antes
           cert() { "$T/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1; }
           test -n "$(cert Looply.apk)"; test "$(cert Looply.apk)" = "$(cert "$(ls antes/*.apk | head -1)")"
           "$T/aapt" dump badging Looply.apk | tee sobre.txt | head -3; grep -q "name='com.looply.app'" sobre.txt
-          test "$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" sobre.txt | head -1)" -gt 309
+          test "$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" sobre.txt | head -1)" -gt 316
       - name: Liberar o emulador
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -63,7 +63,6 @@ jobs:
           gh release create "android-v$V" Looply.apk --title "Looply $V para Android" --notes "Baixe Looply.apk e instale por cima do atual." --latest
       - name: Guardar as provas
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: provas
-          path: provas
+        run: |
+          cd provas && git init -q -b provas-android && git add -A && git -c user.name=Looply -c user.email=looply@users.noreply.github.com commit -q -m "Provas do aplicativo Android"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" provas-android
