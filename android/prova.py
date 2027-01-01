@@ -147,6 +147,7 @@ if os.path.exists("menor/Looply.apk") and instalado("menor/Looply.apk"):
 diz("chrome", sh("pm list packages com.android.chrome").strip())
 for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
     if not instalado(f"velhos/{v}/" + os.listdir(f"velhos/{v}")[0]): diz("não instalou", v); continue
+    sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS")
     pg = abre_app(); tem = pg.espera("!!document.querySelector('#novo [data-n=a]')", 40) if pg.ws else False; time.sleep(1); foto(f"13-antigo-{v[:5]}"); diz("aviso no aplicativo", v, bool(tem) or "sem depurador")
     toca("Abrir link", espera=25); time.sleep(6); foto(f"13b-chrome-{v[:5]}"); diz("abriu", v, topo())
 log = sh("logcat -d -v brief AndroidRuntime:E *:S"); ok("nenhuma queda", "FATAL EXCEPTION" not in log or P not in log, log[-900:])

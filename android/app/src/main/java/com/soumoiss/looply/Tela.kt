@@ -223,7 +223,7 @@ open class Tela : Activity() {
             allowFileAccess = false
             textZoom = 100
             setSupportZoom(false)
-            userAgentString = "$userAgentString Looply/${packageManager.getPackageInfo(packageName, 0).versionName}"
+            userAgentString = "$userAgentString Looply/${packageManager.getPackageInfo(packageName, 0).versionName} Instala/1"
         }
         // Só o próprio site fala com o aplicativo; vídeos incorporados não têm acesso.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {

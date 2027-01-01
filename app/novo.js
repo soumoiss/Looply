@@ -3,7 +3,7 @@ import { $, h, node, marca, buzz } from "./core.js"; import { nativo } from "./a
 const LINK = "github.com/soumoiss/Looply/releases/latest/download/Looply.apk", APK = "https://" + LINK, CHROME = "googlechrome://navigate?url=" + APK, INTENT = `intent://${LINK}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(APK)};end`;
 const UA = navigator.userAgent, N = s => { const m = /(\d+)\.(\d+)\.(\d+)/.exec(s || ""); return m ? m[1] * 1e6 + m[2] * 1e3 + Number(m[3]) : 0; }, meu = N((/Looply\/([\d.]+)/.exec(UA) || [])[1]), wv = /; wv\)/.test(UA);
 // o próprio Chrome baixa direto; nos outros navegadores e no aplicativo, o Chrome é chamado pelo nome
-const noChrome = /Chrome\//.test(UA) && !wv && !/SamsungBrowser|EdgA|OPR|OPT\/|Firefox|GSA|Instagram|FBA[NV]|YaBrowser|UCBrowser|DuckDuckGo|MiuiBrowser|HeyTap|Vivaldi/.test(UA), dentro = noApp && meu >= 4002008;
+const noChrome = /Chrome\//.test(UA) && !wv && !/SamsungBrowser|EdgA|OPR|OPT\/|Firefox|GSA|Instagram|FBA[NV]|YaBrowser|UCBrowser|DuckDuckGo|MiuiBrowser|HeyTap|Vivaldi/.test(UA), dentro = noApp && meu > 0 && / Instala\/1/.test(UA);
 let aberto = null, saiu = false; for (const e of ["blur", "pagehide"]) addEventListener(e, () => { saiu = true; }); document.addEventListener("visibilitychange", () => { if (document.hidden) saiu = true; });
 function abre() {
   const passos = noChrome ? [() => { location.href = APK; }] : meu ? [() => { location.href = CHROME; }, () => { location.href = APK; }] : wv ? [() => window.open(CHROME), () => { location.href = INTENT; }, () => { location.href = APK; }] : [() => { location.href = INTENT; }];
