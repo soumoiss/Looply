@@ -17,7 +17,8 @@ document.addEventListener("load", mede, true); document.addEventListener("loaded
 // ---------- guardar e compartilhar ----------
 const blobOf = async m => arquivo(m);
 export async function salvarArquivo(f) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2e4); toast("Salvo", "arrow_down"); }
-export async function save(m, name = "looply") { const b = await blobOf(m); await salvarArquivo(new File([b], name + "." + (b.type.split("/")[1] || "jpg").split(";")[0].replace("jpeg", "jpg").replace("quicktime", "mov"), { type: b.type })); }
+// um arquivo que já tem nome e final (.docx, .pdf) sai igual; foto e vídeo ganham o final certo
+export async function save(m, name = "looply") { const b = await blobOf(m); await salvarArquivo(new File([b], /\.[a-z0-9]{1,8}$/i.test(name) ? name : name + "." + (b.type.split("/")[1] || "jpg").split(";")[0].replace("jpeg", "jpg").replace("quicktime", "mov"), { type: b.type })); }
 export async function shareLink(url, title = "Looply") { if (navigator.share) { try { await navigator.share({ title, url }); return true; } catch (e) { if (e.name === "AbortError") return false; } } await copy(url, "Link copiado"); return true; }
 export async function copy(t, msg = "Copiado") { try { await navigator.clipboard.writeText(t); } catch { const x = node(`<textarea style="position:fixed;opacity:0"></textarea>`); x.value = t; document.body.append(x); x.select(); document.execCommand("copy"); x.remove(); } toast(msg, "doc_on_doc"); }
 
