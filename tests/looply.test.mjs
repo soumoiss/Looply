@@ -17,7 +17,7 @@ test("o site fala com o servidor verdadeiro e não leva nada do ambiente de test
 });
 
 test("a logomarca gira em toda tela, mesmo com as animações do aparelho desligadas", async () => {
-  const css = await le("app/ui.css"); assert.match(css, /\.marca\{[^}]*animation:gira 3s linear infinite/); assert.match(css, /prefers-reduced-motion:reduce[\s\S]*\.marca\{animation-duration:3s!important;animation-iteration-count:infinite!important\}/); assert.match(await le("index.html"), /id="splash"[\s\S]*class="marca"/);
+  const css = await le("app/ui.css"), todos = (await Promise.all((await readdir(path.join(R, "app"))).filter(f => f.endsWith(".css")).map(f => le("app/" + f)))).join("\n"); assert.deepEqual(todos.match(/@keyframes gira\{.*?\}\}/g), ["@keyframes gira{to{transform:rotate(360deg)}}"]); assert.match(css, /\.marca\{[^}]*animation:gira 3s linear infinite/); assert.match(css, /prefers-reduced-motion:reduce[\s\S]*\.marca\{animation-duration:3s!important;animation-iteration-count:infinite!important\}/); assert.match(await le("index.html"), /id="splash"[\s\S]*class="marca"/);
 });
 
 test("toda função do banco usada pelo aplicativo existe nas migrações", async () => {
