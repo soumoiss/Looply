@@ -1,4 +1,4 @@
-import { run, limpaDegrau, S, marca, $, $$, h, ic, paint, node, own, acts, openTab, resetTabs, closeAll, go, onChange, avisaTelas, banner, buzz, person, nameOf, top, wait, SPRING, calm } from "./core.js";
+import { run, ask, limpaDegrau, S, marca, $, $$, h, ic, paint, node, own, acts, openTab, resetTabs, closeAll, go, onChange, avisaTelas, banner, buzz, person, nameOf, top, wait, SPRING, calm } from "./core.js";
 import { encerra, session, rpc, get, loadMe, loadPeople, pulso, aoPulso, comecou, ativo } from "./api.js";
 import "./aparelho.js"; import { raiz as RAIZ } from "./atual.js"; import { splash } from "./splash.js";
 import { authScreen } from "./entrada.js";
@@ -24,7 +24,7 @@ aoPulso(async p => {
   known = new Set([...(known || []), ...ids]);
 });
 export async function leave(kicked) { if (!S.me) return; S.me = null; known = null; closeAll(); $("#over").innerHTML = ""; resetTabs(); $("#dock").hidden = true; if (!kicked) await encerra().catch(() => {}); authScreen(start); }
-acts({ sair: () => leave() }); window.addEventListener("looply:sair", () => leave());
+acts({ sair: async () => { if (await ask({ title: "Sair da conta?", ok: "Sair", red: true })) leave(); } }); window.addEventListener("looply:sair", () => leave());
 
 // a opção escolhida numa faixa que rola fica sempre à vista
 document.addEventListener("click", e => { const b = e.target.closest?.(".chips>.pill"), f = b?.parentElement; if (b) setTimeout(() => b.isConnected && f.scrollTo({ left: b.offsetLeft - f.offsetLeft - (f.clientWidth - b.offsetWidth) / 2, behavior: calm ? "auto" : "smooth" }), 50); });
