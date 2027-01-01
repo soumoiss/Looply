@@ -445,7 +445,8 @@ open class Tela : Activity() {
             // conversa aberta: a notificação dela sai da barra
             "lido" -> getSystemService(NotificationManager::class.java).cancel(LooplyMessagingService.numero(m.optString("c")))
             // microfone ligado em um jogo
-            "voz" -> { if (m.optBoolean("on")) Som.liga(this, "voz") else Som.desliga(this, "voz"); volumeControlStream = if (m.optBoolean("on")) android.media.AudioManager.STREAM_VOICE_CALL else android.media.AudioManager.USE_DEFAULT_STREAM_TYPE }
+            "voz" -> { if (m.optBoolean("on")) Som.liga(this, "voz") else Som.desliga(this, "voz") }
+            "som" -> volta.postMessage(Som.estado(this).toString())
             "ligacao" -> ligacao(m.optBoolean("on"), m.optString("nome"), m.optBoolean("video"))
             // ícone da tela inicial: o Looply se fecha e o Android troca o ícone na hora
             "icone" -> if (m.optString("n") in Icones.lista) {
@@ -516,7 +517,6 @@ open class Tela : Activity() {
     private fun ligacao(on: Boolean, nome: String, video: Boolean) {
         emLigacao = on
         if (on) Som.liga(this, "ligacao") else Som.desliga(this, "ligacao")
-        volumeControlStream = if (on) android.media.AudioManager.STREAM_VOICE_CALL else android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val i = Intent(this, LigacaoService::class.java).putExtra("nome", nome.take(64)).putExtra("video", video)
         try { if (on && tem(Manifest.permission.RECORD_AUDIO)) androidx.core.content.ContextCompat.startForegroundService(this, i) else if (!on) stopService(i) } catch (_: Exception) {}
@@ -566,6 +566,11 @@ open class Tela : Activity() {
     }
     override fun onPause() { if (!janela) visivel = false; guardarEntrada(); if (!emLigacao) web.onPause(); super.onPause() }
     override fun onStop() { super.onStop(); if (!janela && !isChangingConfigurations) runCatching { Icones.aplica(applicationContext) } }
+    /** Em chamada, os botões de volume mexem na voz da outra pessoa. */
+    override fun onKeyDown(k: Int, e: android.view.KeyEvent): Boolean {
+        if (Som.ligado && (k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) { Som.volume(this, k == android.view.KeyEvent.KEYCODE_VOLUME_UP); return true }
+        return super.onKeyDown(k, e)
+    }
     override fun onDestroy() { if (!janela) { Som.desliga(this, "ligacao"); Som.desliga(this, "voz") }; esperaRede?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }; if (emLigacao) stopService(Intent(this, LigacaoService::class.java)); entregar(null); raiz.removeAllViews(); web.destroy(); super.onDestroy() }
 
     companion object {

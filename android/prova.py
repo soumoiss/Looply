@@ -14,7 +14,13 @@ def nos():
 def toca(*t, espera=25, exato=True):
     fim = time.time() + espera
     while time.time() < fim:
-        for n in nos():
+        l = nos()
+        # o celular virtual às vezes reclama de um aplicativo dele mesmo: fecha o aviso e segue
+        if any("isn't responding" in (n.get("text") or "") for n in l) and not any("Wait" == q for q in t):
+            for n in l:
+                if n.get("text") == "Wait": a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds"))); sh(f"input tap {(a+c)//2} {(b+d)//2}"); time.sleep(2)
+            continue
+        for n in l:
             s = [n.get("text", ""), n.get("content-desc", ""), n.get("resource-id", "")]
             if any((q == v if exato else q in v) for q in t for v in s if v):
                 a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
@@ -76,13 +82,14 @@ if os.path.exists("menor/Looply.apk") and instalado("menor/Looply.apk"):
     pg.js("document.querySelector('#novo [data-n=i]').click()"); time.sleep(2); foto("12b-baixando"); achou = toca("Update", "Atualizar", "Install", "Instalar", "UPDATE", espera=60); foto("12c-instalador"); fim = time.time() + 60
     while time.time() < fim and numero() == de: time.sleep(2)
     time.sleep(3); foto("12d-instalado"); ok("atualiza por dentro do aplicativo", achou and numero() not in ("", de), f"{de} -> {numero()}")
+def pergunta(m, t): return pg.js(f"new Promise(ok=>{{const f=e=>{{const m=JSON.parse(e.data);if(m.t==='{t}'){{LooplyApp.removeEventListener('message',f);ok(m)}}}};LooplyApp.addEventListener('message',f);LooplyApp.postMessage(JSON.stringify({json.dumps(m)}));setTimeout(()=>ok(null),6000)}})")
 # som de uma chamada: microfone ligado e a voz do outro tocando, por onde ela sai?
 VOLTA = """(async()=>{const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}}),a=new RTCPeerConnection(),b=new RTCPeerConnection();a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);s.getTracks().forEach(t=>a.addTrack(t,s));b.ontrack=e=>{const x=document.createElement('audio');x.autoplay=true;document.body.append(x);x.srcObject=new MediaStream([e.track]);x.play();window.__x=x};await a.setLocalDescription(await a.createOffer());await b.setRemoteDescription(a.localDescription);await b.setLocalDescription(await b.createAnswer());await a.setRemoteDescription(b.localDescription);window.__p=[a,b,s];await new Promise(r=>setTimeout(r,5000));return JSON.stringify([a.connectionState,__x.paused,+__x.currentTime.toFixed(1),s.getAudioTracks()[0].muted])})()"""
 def som(nome, avisa):
     for x in ("RECORD_AUDIO", "CAMERA", "POST_NOTIFICATIONS"): sh(f"pm grant {P} android.permission.{x}")
     if avisa: pg.js(f"(LooplyApp.postMessage(JSON.stringify({json.dumps(avisa)})),1)"); time.sleep(1)
     r = pg.js(VOLTA); d = [l.strip()[:200] for l in sh("dumpsys audio").splitlines() if re.search(r"ommunicationDevice|ommunication device|ommunication route|mode owner|mMode|actual mode|requested mode", l)]
-    diz("som", nome, r); [diz("   ", l) for l in d[:14]]; diz("    tocando:", [l.strip()[:230] for l in sh("dumpsys audio").splitlines() if "state:started" in l and "AudioPlaybackConfiguration" in l][-3:]); return r, " ".join(d)
+    diz("som", nome, r, pergunta({"t": "som"}, "som") if avisa and "novo" in nome else ""); [diz("   ", l) for l in d[:14]]; diz("    tocando:", [l.strip()[:230] for l in sh("dumpsys audio").splitlines() if "state:started" in l and "AudioPlaybackConfiguration" in l][-3:]); return r, " ".join(d)
 # aplicativos antigos de verdade: recebem o aviso e o botão abre o Chrome
 diz("chrome", sh("pm list packages com.android.chrome").strip())
 for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
@@ -125,7 +132,6 @@ pg = Pagina(); na_pagina = pg.liga() and pg.espera("!!document.querySelector('[d
 ok("sem internet mostra o botão", na_pagina or na_abertura, "página" if na_pagina else "abertura"); sh("svc wifi enable; svc data enable"); time.sleep(12); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
 # recados entre a página e o aplicativo
 def recado(m): return pg.js(f"(LooplyApp.postMessage(JSON.stringify({json.dumps(m)})),1)")
-def pergunta(m, t): return pg.js(f"new Promise(ok=>{{const f=e=>{{const m=JSON.parse(e.data);if(m.t==='{t}'){{LooplyApp.removeEventListener('message',f);ok(m)}}}};LooplyApp.addEventListener('message',f);LooplyApp.postMessage(JSON.stringify({json.dumps(m)}));setTimeout(()=>ok(null),6000)}})")
 diz("permissões", pergunta({"t": "estado"}, "estado"))
 # a entrada guardada sobrevive ao aplicativo ser fechado; sair apaga
 recado({"t": "guarda", "u": "prova", "p": "segredo de prova"}); time.sleep(1); sh(f"am force-stop {P}"); sh(f"am start -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(7); pg = Pagina(); ok("página ligada de novo", pg.liga()); v = pergunta({"t": "entra"}, "entra"); ok("a entrada continua guardada", bool(v) and v.get("u") == "prova" and v.get("p") == "segredo de prova", v)
