@@ -16,7 +16,7 @@ const G = document.createElement("canvas").getContext("2d"), ease = t => 1 - Mat
 
 // ---------- imagens e ícones ----------
 const imgs = new Map();
-export const imagem = u => { if (!imgs.has(u)) imgs.set(u, new Promise((ok, erro) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { i._ok = true; ok(i); }; i.onerror = () => { imgs.delete(u); erro(Error("imagem")); }; i.src = u; }).then(i => { imgs.set(u, i); return i; })); return imgs.get(u); };
+export const imagem = u => { if (!imgs.has(u)) imgs.set(u, new Promise((ok, erro) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { i._ok = true; ok(i); }; i.onerror = () => { imgs.delete(u); erro(Error("imagem")); }; i.src = u; }).then(i => { imgs.set(u, i); return i; })); return Promise.resolve(imgs.get(u)); };
 const pronta = u => { const i = u && imgs.get(u); return i?._ok ? i : null; };
 const vias = {}; const icone = (g, n, x, y, t, c) => { const p = vias[n] ||= [...String(ICONS[n] || "").matchAll(/ d="([^"]+)"/g)].map(m => new Path2D(m[1])); g.save(); g.translate(x - t / 2, y - t / 2); g.scale(t / 56, t / 56); g.fillStyle = c; p.forEach(q => g.fill(q)); g.restore(); };
 const cobre = (g, im, x, y, w, h) => { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.max(w / iw, h / ih); g.drawImage(im, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k); };
