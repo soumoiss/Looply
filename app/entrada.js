@@ -2,12 +2,12 @@
 import { S, marca, $, h, ic, raw, paint, node, own, sheet, menu, ask, toast, oops, avatar, nameOf, buzz, wait, EASE, SPRING, calm, MSG, ago, acts } from "./core.js";
 import { client, rpc, get, criaConta } from "./api.js";
 import { qrSvg } from "./qr.js";
-import { copy, shareLink } from "./midia.js";
+import { copy, shareLink } from "./midia.js"; import { parede } from "./galera.js";
 const T = window.LooplyTeste, limpo = u => u.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^@/, "");
 // contas antigas em que o @ e o nome de entrada são diferentes
 const ANTIGAS = { eukeiliane: "keilageo", angel0v: "angeloeng", angelo: "angeloeng" }, MAIL = u => { const n = limpo(u); return n.includes("@") ? n : (ANTIGAS[n] || n) + "@loooply.app"; };
 export const inviteLink = code => new URL("./", location.href.split("#")[0]).href + "#/convite/" + code;
-const mosaic = () => { const f = ["1507525428034-b723cf961d3e", "1524504388940-b1c1722653e1", "1514888286974-6c03e2ca1dba", "1493225457124-a3eb161ffa5f", "1531123897727-8f129e1688ce", "1529156069898-49953e39b3ac", "1539571696357-5a69c17a67c6", "1495474472287-4d71bcdd2085", "1506744038136-46273834b3fb", "1488426862026-3ee34a7d66df", "1483729558449-99ef09a8c325", "1543466835-00a7907e9de1"]; const col = l => h`<div>${[...l, ...l].map(i => h`<img alt="" src="https://images.unsplash.com/photo-${i}?w=300&h=${i.charCodeAt(12) % 2 ? 390 : 300}&q=60&auto=format&fit=crop&crop=faces">`)}</div>`; return h`<div class="mosaic" aria-hidden="true">${[0, 1, 2].map(c => col(f.filter((_, i) => i % 3 === c)))}</div>`; };
+const mosaic = () => { const l = parede(), col = l => h`<div>${[...l, ...l].map(i => h`<img alt="" src="${i}">`)}</div>`; return h`<div class="mosaic" aria-hidden="true">${[0, 1, 2].map(c => col(l.filter((_, i) => i % 3 === c)))}</div>`; };
 
 export function authScreen(start, code = "") {
   $("#auth")?.remove(); const el = node(`<section id="auth"></section>`); $("#app").append(el); let mode = code ? "convite" : "entrar", info = null, okName = null, seq = 0;

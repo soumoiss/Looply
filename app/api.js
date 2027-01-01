@@ -19,10 +19,10 @@ export const encerra = async () => { try { await desliga(); } catch {} token = n
 let pausaAte = 0;
 const fail = async r => { const b = await r.json().catch(() => ({})); if (r.status === 402) pausaAte = Date.now() + 3e5; return Object.assign(Error(b.message || b.error || "http_" + r.status), { code: b.code, status: r.status }); };
 async function manda(url, o, repete) { try { return await fetch(url, { cache: "no-store", ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(o.prazo || 30000) } : {}), ...o }); } catch (e) { if (repete) { await wait(650); return manda(url, o, false); } throw Object.assign(Error("network"), { causa: e }); } }
-// antes de entrar, um crachá de visitante: só serve para conferir convite e @ livre
+// antes de entrar, um crachá de visitante: só serve para conferir convite, @ livre e anotar senha errada para a administração
 let visita = null; const visitante = async () => { if (!visita || visita.expires_at * 1000 - Date.now() < 60000) { const r = await manda(AUTH + "/token/anonymous", { method: "GET" }, true); if (!r.ok) throw await fail(r); visita = await r.json(); } return visita.token; };
 export async function call(path, { method = "GET", body, prefer, le } = {}) {
-  await emDia(); const deFora = !token && !T && /^rpc\/v60_(username_available|login_alias|invite_info)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
+  await emDia(); const deFora = !token && !T && /^rpc\/(v60_(username_available|login_alias|invite_info)|v48_record_failed_login)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
   let r = await vai(); if (r.status === 401 && token && !T) { await renova(); if (token) r = await vai(); }
   if (!r.ok) throw await fail(r); return r.status === 204 ? null : r.json();
 }
