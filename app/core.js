@@ -72,7 +72,8 @@ document.addEventListener("input", e => { const f = e.target.closest?.("[data-i]
 document.addEventListener("change", e => { const f = e.target.closest?.("[data-c]"); if (f) run(f.dataset.c, f, e); });
 let press = null, longo = null; const stopPress = () => { clearTimeout(press?.t); press = null; };
 document.addEventListener("pointerdown", e => {
-  longo = null; const b = e.target.closest?.("[data-l]"); stopPress(); if (!b || e.button) return; const p = press = { x: e.clientX, y: e.clientY, em: e.timeStamp, ini: performance.now(), alvo: e.target };
+  // um toque novo sempre vale; só o clique que sobra do "segurar" é ignorado
+  mute = 0; longo = null; const b = e.target.closest?.("[data-l]"); stopPress(); if (!b || e.button) return; const p = press = { x: e.clientX, y: e.clientY, em: e.timeStamp, ini: performance.now(), alvo: e.target };
   const vai = () => { if (press !== p) return; press = null; mute = Date.now() + 700; buzz(12); const antes = top(); run(b.dataset.l, b, e); longo = { ...p, abriu: top() !== antes ? top() : null }; };
   // com o aparelho ocupado, o dedo pode já ter saído e o aviso ainda estar na fila: dá tempo de ele chegar
   p.t = setTimeout(() => { p.t = setTimeout(vai, performance.now() - p.ini > 420 || p.ini - p.em > 60 ? 160 : 16); }, 345);

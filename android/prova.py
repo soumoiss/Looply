@@ -59,6 +59,13 @@ class Pagina:
         return False
 
 P = "com.looply.app"; LIMITE = time.time() + 780
+# o emulador acabou de ligar: espera ele sossegar e não deixa avisos de outros aplicativos cobrirem a tela
+sh("settings put global hide_error_dialogs 1"); fim = time.time() + 90
+while time.time() < fim:
+    c = re.findall(r"^\s*([\d.]+)", sh("cat /proc/loadavg"))
+    if c and float(c[0]) < 6: break
+    time.sleep(5)
+diz("carga do emulador", sh("cat /proc/loadavg").strip())
 # instala o aplicativo antigo e o novo por cima, como no celular de quem já usa
 antigo = [f for f in os.listdir("antes")] if os.path.isdir("antes") else []
 if antigo: diz("antigo", sp.run(["adb", "install", f"antes/{antigo[0]}"], capture_output=True, text=True).stdout[-80:])
@@ -75,12 +82,14 @@ sh("settings put global animator_duration_scale 1; settings put global transitio
 ok("margens da tela", (pg.js("parseInt(getComputedStyle(document.documentElement).getPropertyValue('--st'))") or 0) > 10)
 ok("servidor responde", pg.js("fetch('https://ep-fancy-smoke-b7d6t1s6.apirest.c-13.us-east-1.aws.neon.tech/neondb/rest/v1/rpc/v60_username_available',{method:'POST',headers:{'content-type':'application/json'},body:'{\"p_username\":\"looply\"}'}).then(r=>r.status)"))
 # senha errada mostra o aviso e não entra
-pg.js("(()=>{const f=document.querySelector('#auth form');f.u.value='ninguem.existe';f.p.value='senha-errada-1';f.requestSubmit()})()"); ok("recusa senha errada", pg.espera("!!document.querySelector('.toast')", 20), pg.js("document.querySelector('.toast')?.textContent")); foto("4-senha-errada")
+pg.js("window.__t=[];new MutationObserver(l=>l.forEach(m=>m.addedNodes.forEach(n=>n.classList?.contains('toast')&&__t.push(n.textContent)))).observe(document.querySelector('#over'),{childList:true})")
+pg.js("(()=>{const f=document.querySelector('#auth form');f.u.value='ninguem.existe';f.p.value='senha-errada-1';f.requestSubmit()})()"); ok("recusa senha errada", "não conferem" in str(pg.espera("__t.join(' | ')", 40)), pg.js("__t.join(' | ')")); foto("4-senha-errada")
+diz("pedidos", pg.js("performance.getEntriesByType('resource').filter(x=>/neon/.test(x.name)).map(x=>x.name.split('/').slice(4).join('/')+' '+Math.round(x.duration)+'ms '+x.responseStatus).join(', ')"), pg.erros[-4:])
 # sem internet: a marca continua girando e o aplicativo volta sozinho
 sh(f"am force-stop {P}"); sh("svc wifi disable; svc data disable"); time.sleep(4); sh(f"am start -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(6); foto("5-sem-internet")
 # o botão aparece na página (se ela estava guardada no aparelho) ou na tela de abertura do próprio aplicativo
 pg = Pagina(); na_pagina = pg.liga() and pg.espera("!!document.querySelector('[data-a=de-novo]')", 20); na_abertura = not na_pagina and any("Tentar de novo" in (n.get("text") or "") for n in nos()); foto("5b-sem-internet")
-ok("sem internet mostra o botão", na_pagina or na_abertura, "página" if na_pagina else "abertura"); sh("svc wifi enable; svc data enable"); time.sleep(16); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
+ok("sem internet mostra o botão", na_pagina or na_abertura, "página" if na_pagina else "abertura"); sh("svc wifi enable; svc data enable"); time.sleep(12); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
 # conteúdo compartilhado por outro aplicativo não derruba nada antes de entrar
 sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://youtu.be/dQw4w9WgXcQ' -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(4); ok("compartilhar abre o Looply", any(P in t for t in topo()))
 # tela de chamada recebida
