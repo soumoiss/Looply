@@ -47,17 +47,22 @@ export function paint(el, v) { const t = document.createElement("template"); t.i
 let signer = null; const urls = new Map(), MEIA = 18e5; export const setSigner = f => { signer = f; };
 const frag = m => { const i = m.indexOf("#"); return i < 0 || m.endsWith("#mini") ? [m, ""] : [m.slice(0, i), m.slice(i)]; }, mini = m => m.endsWith("#mini"), vale = x => x && x.u && x.ate > Date.now();
 export const cached = m => { if (m.startsWith("blob|")) return m.slice(5); const [k, f] = frag(m), x = urls.get(k); return vale(x) ? x.u + f : ""; };
-export const link = async m => { if (!m) return ""; if (m.startsWith("blob|")) return m.slice(5); const [k, f] = frag(m); let x = urls.get(k); if (!vale(x) && !x?.p) { const [b, ...p] = (mini(k) ? k.slice(0, -5) : k).split("|"); x = { p: Promise.resolve(signer(b, p.join("|"), mini(k))) }; urls.set(k, x); try { const r = await x.p; x.u = r?.u ?? r; x.ate = r?.ate || Date.now() + MEIA * 40; x.em = Date.now(); } catch (e) { urls.delete(k); throw e; } finally { x.p = null; } } else if (x.p) await x.p; return x.u + f; };
+// modo 1: o endereço direto do armazenamento; modo 2: um endereço novo
+export const link = async (m, modo) => { if (!m) return ""; if (m.startsWith("blob|")) return m.slice(5); const [k, f] = frag(m); let x = urls.get(k); if (modo && x && !x.p) { urls.delete(k); x = null; } if (!vale(x) && !x?.p) { const [b, ...p] = (mini(k) ? k.slice(0, -5) : k).split("|"); x = { p: Promise.resolve(signer(b, p.join("|"), mini(k), modo)) }; urls.set(k, x); try { const r = await x.p; x.u = r?.u ?? r; x.ate = r?.ate || Date.now() + MEIA * 40; x.em = Date.now(); } catch (e) { urls.delete(k); throw e; } finally { x.p = null; } } else if (x.p) await x.p; return x.u + f; };
 export const forget = m => urls.delete(frag(m)[0]);
 function carrega(e) {
-  const m = e.dataset.m, tag = /^(IMG|VIDEO|AUDIO)$/.test(e.nodeName), put = u => { if (e.dataset.m !== m || !u) return; if (!tag) { e.style.backgroundImage = `url("${u}")`; return; }
-    e.onerror = () => { if (e.dataset.m !== m) return; if (!e._novo && !m.startsWith("blob|")) { e._novo = true; const t = e.currentTime || 0, x = urls.get(frag(m)[0]); if (x && !x.p && Date.now() - (x.em || 0) > 3e4) forget(m); setTimeout(() => link(m).then(y => { if (e.dataset.m !== m) return; e.src = y; if (t) e.currentTime = t; }).catch(() => e.classList.add("off")), 400); return; } if (mini(m) && !e._cheia) { e._cheia = true; link(m.slice(0, -5)).then(x => { if (e.dataset.m === m) e.src = x; }).catch(() => e.classList.add("off")); } else e.classList.add("off"); }; e.src = u; };
-  const u = cached(m); if (u) put(u); else link(m).then(put).catch(() => e.classList.add("off"));
+  const m = e.dataset.m, tag = /^(IMG|VIDEO|AUDIO)$/.test(e.nodeName), off = () => e.classList.add("off");
+  // nas grades o vídeo mostra só a capa; o arquivo só é buscado quando a pessoa abre
+  const c = e.dataset.capa; if (c && !e._semCapa) { if (e.getAttribute("src")) e.removeAttribute("src"); link(c).then(u => { if (e.dataset.capa === c) e.poster = u; }).catch(() => { e._semCapa = true; if (e.dataset.capa === c) carrega(e); }); return; }
+  const cheia = () => { if (mini(m) && !e._cheia) { e._cheia = true; link(m.slice(0, -5)).then(x => { if (e.dataset.m === m) e.src = x; }).catch(off); } else off(); };
+  const put = u => { if (e.dataset.m !== m || !u) return; if (!tag) { e.style.backgroundImage = `url("${u}")`; return; }
+    e.onerror = () => { if (e.dataset.m !== m) return; const n = e._vez = (e._vez || 0) + 1; if (m.startsWith("blob|") || n > (mini(m) ? 1 : 2)) return cheia(); const t = e.currentTime || 0; setTimeout(() => link(m, n).then(y => { if (e.dataset.m !== m) return; e.src = y; if (t) e.currentTime = t; }).catch(cheia), 350); }; e.src = u; };
+  const u = cached(m); if (u) put(u); else link(m).then(put).catch(cheia);
 }
 // listas longas (figurinhas): só busca o que está perto de aparecer
-const olhos = new WeakMap(); function perto(e) { const r = e.closest("[data-rola]"); if (!r || !window.IntersectionObserver) return carrega(e); let o = olhos.get(r); if (!o) olhos.set(r, o = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { o.unobserve(x.target); carrega(x.target); } }, { root: r, rootMargin: "360px 0px" })); o.observe(e); }
+const olhos = new WeakMap(); function perto(e) { const r = e.closest("[data-rola],.scroll"); if (!r || !window.IntersectionObserver) return carrega(e); let o = olhos.get(r); if (!o) olhos.set(r, o = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { o.unobserve(x.target); carrega(x.target); } }, { root: r, rootMargin: "420px 0px" })); o.observe(e); }
 let vozes = null; export const setVozes = f => { vozes = f; };
-export function media(el) { if (vozes) for (const e of $$("[data-dur]:not([data-med])", el)) { e.dataset.med = ""; vozes(e); } for (const e of $$("[data-m]:not([data-ok])", el)) { e.dataset.ok = ""; e._cheia = e._novo = false; e.dataset.ver !== undefined ? perto(e) : carrega(e); } }
+export function media(el) { if (vozes) for (const e of $$("[data-dur]:not([data-med])", el)) { e.dataset.med = ""; vozes(e); } for (const e of $$("[data-m]:not([data-ok])", el)) { e.dataset.ok = ""; e._cheia = e._semCapa = false; e._vez = 0; e.dataset.ver !== undefined ? perto(e) : carrega(e); } }
 
 // ---------- ações por toque ----------
 const G = {}; export const acts = o => Object.assign(G, o); export const own = (el, o) => { el._acts = { ...el._acts, ...o }; };

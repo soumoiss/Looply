@@ -50,25 +50,43 @@ export async function upload(bucket, path, blob) {
 }
 export const removeFile = (b, p) => store("remove", b, p).catch(() => {});
 const endereco = async (b, p) => { const g = ends[b + "|" + p]; return g && g[1] > Date.now() ? g[0] : (await assina(b, p)).u; };
-export const readFile = async (b, p) => { if (!T) { const u = await endereco(b, p), r = await fetch(FILES + "/storage/pipe?u=" + encodeURIComponent(u)).catch(() => null); if (r?.ok) return r.blob(); } return (await store("read", b, p)).blob(); };
+export const readFile = async (b, p) => { if (!T) { const u = await endereco(b, p); for (const x of [perto(u), FILES + "/storage/pipe?u=" + encodeURIComponent(u)]) { const r = await fetch(x).catch(() => null); if (r?.ok) return r.blob(); } } return (await store("read", b, p)).blob(); };
+// Fotos e vídeos passam por uma entrega guardada: cada arquivo sai do armazenamento do banco uma vez só, e a cota gratuita de lá não acaba.
+// Se a entrega falhar, o aplicativo usa o endereço direto por alguns minutos.
+const PERTO = "https://looply-arquivos.s0upoetamoiss.workers.dev"; let longe = 0, vendo = null;
+const perto = (u, pasta = "") => Date.now() < longe ? u : u.replace(/^https:\/\/[^/]+/, PERTO + pasta), caiu = () => { vendo ||= fetch(PERTO + "/", { cache: "no-store" }).then(r => r.ok).catch(() => false).then(ok => { if (!ok) longe = Date.now() + 3e5; }).finally(() => setTimeout(() => { vendo = null; }, 2e4)); };
 // O arquivo inteiro, para desenhar, salvar ou reenviar. Aceita "balde|caminho", endereço local ou de fora.
 export const arquivo = async m => { if (!m.includes("|") || /^(blob|fora|aqui)\|/.test(m)) return (await fetch(m.includes("|") ? await link(m) : m)).blob(); const [b, ...p] = m.split("#")[0].split("|"); return readFile(b, p.join("|")); };
 const aqui = new Map(); export const linkAqui = m => { if (!aqui.has(m)) aqui.set(m, arquivo(m).then(b => URL.createObjectURL(b)).catch(e => { aqui.delete(m); throw e; })); return aqui.get(m); };
 // Endereços para ver fotos e vídeos: pedidos em grupo e guardados até vencer, para abrir na hora.
 const GUARDA = "looply.enderecos"; let ends = {}, gt = 0; if (!T) try { ends = JSON.parse(localStorage.getItem(GUARDA)) || {}; } catch {}
-const guarda = () => { clearTimeout(gt); gt = setTimeout(() => { const n = Date.now(), l = Object.entries(ends).filter(([, x]) => x[1] > n).sort((a, b) => b[1][2] - a[1][2]).slice(0, 700); ends = Object.fromEntries(l); try { localStorage.setItem(GUARDA, JSON.stringify(ends)); } catch { ends = {}; } }, 1500); }, limpaEnderecos = () => { ends = {}; clearTimeout(gt); try { localStorage.removeItem(GUARDA); if (window.caches && !T) caches.delete("looply-mini"); } catch {} };
+const guarda = () => { clearTimeout(gt); gt = setTimeout(() => { const n = Date.now(), l = Object.entries(ends).filter(([, x]) => x[1] > n).sort((a, b) => b[1][2] - a[1][2]).slice(0, 700); ends = Object.fromEntries(l); try { localStorage.setItem(GUARDA, JSON.stringify(ends)); } catch { ends = {}; } }, 1500); }, limpaEnderecos = () => { ends = {}; clearTimeout(gt); try { localStorage.removeItem(GUARDA); if (window.caches && !T) for (const c of ["looply-mini", "looply-fotos"]) caches.delete(c); } catch {} };
 let fila = [], ft = 0; const assina = (b, p) => new Promise((ok, erro) => { fila.push({ b, p, ok, erro }); if (fila.length === 1) ft = setTimeout(solta, 18); });
 async function solta() {
   const l = fila.splice(0, 60); if (fila.length) ft = setTimeout(solta, 0);
   try { const { urls, expiresAt } = await (await store("sign-many", "", "", null, { items: l.map(x => [x.b, x.p]) })).json(); l.forEach((x, i) => { if (!urls[i]) return x.erro(Error("object_not_visible")); ends[x.b + "|" + x.p] = [urls[i], expiresAt - 6e4, Date.now()]; x.ok({ u: urls[i], ate: expiresAt - 6e4 }); }); guarda(); }
   catch (e) { l.forEach(x => x.erro(e)); }
 }
-// Prévia leve das figurinhas: feita uma vez neste aparelho e guardada.
+// Miniaturas: figurinhas, grades e capas de vídeo. Quem publicou (ou a administração) faz a miniatura uma vez e guarda para todos; sem ela, cada aparelho faz a sua.
 let vagas = 6; const espera = []; const vez = () => vagas > 0 ? (vagas--, Promise.resolve()) : new Promise(r => espera.push(r)), livre = () => { const f = espera.shift(); f ? f() : vagas++; };
-async function miniatura(b, p) { const c = window.caches && await caches.open("looply-mini").catch(() => null), k = "/mini/" + encodeURIComponent(p), tem = await c?.match(k).catch(() => null); if (tem) return URL.createObjectURL(await tem.blob()); if (!T) await endereco(b, p); await vez(); try { const f = await readFile(b, p), im = await createImageBitmap(f), e = Math.min(1, 176 / Math.max(im.width, im.height)), cv = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(im.width * e)), height: Math.max(1, Math.round(im.height * e)) }); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height); im.close(); const m = await new Promise(r => cv.toBlob(r, "image/webp", .8)) || f; await c?.put(k, new Response(m, { headers: { "content-type": m.type } })).catch(() => {}); return URL.createObjectURL(m); } finally { livre(); } }
-setSigner(async (b, p, mini) => {
-  if (b === "aqui") return p; if (b === "fora") return (await import("./externo.js")).capaFora(p); if (T) return (await (await store("sign", b, p, null, mini ? { variant: "mini" } : {})).json()).signedUrl;
-  if (mini) return { u: await miniatura(b, p), ate: Infinity }; const g = ends[b + "|" + p]; if (g && g[1] > Date.now()) { g[2] = Date.now(); return { u: g[0], ate: g[1] }; } return assina(b, p);
+const reduz = async (o, lado) => { const w = o.videoWidth || o.width, h = o.videoHeight || o.height, e = Math.min(1, lado / Math.max(w, h)), cv = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(w * e)), height: Math.max(1, Math.round(h * e)) }), x = cv.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(o, 0, 0, cv.width, cv.height); return new Promise(r => cv.toBlob(r, "image/webp", .78)); };
+const capaDe = u => new Promise((ok, erro) => { const v = Object.assign(document.createElement("video"), { crossOrigin: "anonymous", muted: true, playsInline: true, preload: "auto" }), t = setTimeout(() => fim(Error("capa")), 25000), fim = (e, b) => { clearTimeout(t); v.removeAttribute("src"); v.load(); e || !b ? erro(e || Error("capa")) : ok(b); }; v.onerror = () => fim(Error("capa")); v.onseeked = () => reduz(v, 480).then(b => fim(null, b), fim); v.onloadeddata = () => { v.currentTime = Math.min(.6, (v.duration || 1) / 3); }; v.src = u; });
+const guardaMini = (u, m) => { if (m?.type === "image/webp" && m.size < 150000 && Date.now() >= longe) fetch(perto(u, "/mini"), { method: "PUT", headers: { authorization: "Bearer " + token, "content-type": "image/webp" }, body: m }).catch(() => {}); };
+async function miniatura(b, p) {
+  const c = window.caches && await caches.open("looply-mini").catch(() => null), k = "/mini/" + encodeURIComponent(p), tem = await c?.match(k).catch(() => null); if (tem) return URL.createObjectURL(await tem.blob());
+  const u = await endereco(b, p), video = /\.(mp4|webm|mov|m4v)$/i.test(p), posso = S.admin || p.split("/")[1] === S.me?.id; await vez();
+  try {
+    const r = Date.now() < longe ? null : await fetch(perto(u, "/mini")).catch(() => null); let m;
+    if (r?.ok && r.headers.get("x-mini") === "1") m = await r.blob();
+    else if (video) { if (!posso) throw Error("sem_miniatura"); m = await capaDe(perto(u)); guardaMini(u, m); }
+    else { const f = r?.ok ? await r.blob() : await readFile(b, p), im = await createImageBitmap(f); m = await reduz(im, b === "looply-stickers" ? 176 : 480) || f; im.close(); if (m !== f && posso) guardaMini(u, m); }
+    await c?.put(k, new Response(m, { headers: { "content-type": m.type } })).catch(() => {}); return URL.createObjectURL(m);
+  } finally { livre(); }
+}
+setSigner(async (b, p, mini, modo) => {
+  if (b === "aqui") return p; if (b === "fora") return (await import("./externo.js")).capaFora(p); if (T) { if (mini && /\.(mp4|webm|mov|m4v)$/i.test(p)) throw Error("sem_miniatura"); return (await (await store("sign", b, p, null, mini ? { variant: "mini" } : {})).json()).signedUrl; }
+  if (mini) return { u: await miniatura(b, p), ate: Infinity }; const k = b + "|" + p; if (modo === 2) delete ends[k]; const g = ends[k]; let x; if (g && g[1] > Date.now()) { g[2] = Date.now(); x = { u: g[0], ate: g[1] }; } else x = await assina(b, p);
+  if (modo === 1) { caiu(); return x; } return { u: perto(x.u), ate: x.ate };
 });
 export const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "audio/webm": "webm", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/wav": "wav", "application/pdf": "pdf" };
 export const kindOf = t => t.startsWith("video") ? "video" : t.startsWith("audio") ? "audio" : t.startsWith("image") ? "image" : "file";

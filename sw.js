@@ -10,6 +10,15 @@ async function receber(req) {
   return Response.redirect(new URL("./#/receber", self.registration.scope).href, 303);
 }
 self.addEventListener("fetch", e => { const u = new URL(e.request.url); if (e.request.method === "POST" && u.origin === location.origin && u.pathname.endsWith("/receber")) e.respondWith(receber(e.request)); });
+// Fotos já vistas ficam no aparelho, pelo caminho do arquivo: a assinatura do endereço muda a cada poucas horas, a foto não. Sair da conta apaga tudo.
+const FOTOS = "looply-fotos", ENTREGA = /^https:\/\/looply-arquivos\.[^/]+\/looply-/;
+async function foto(e) {
+  const r = e.request, k = r.url.split("?")[0], c = await caches.open(FOTOS).catch(() => null), tem = await c?.match(k).catch(() => null); if (tem) return tem;
+  const x = await fetch(r.url, { mode: "cors", credentials: "omit" }).catch(() => null); if (!x) return Response.error();
+  if (c && x.status === 200 && Number(x.headers.get("content-length") || 9e9) < 4e6) { const g = x.clone(); e.waitUntil(c.put(k, g).then(async () => { const l = await c.keys(); if (l.length > 280) for (const q of l.slice(0, l.length - 240)) await c.delete(q); }).catch(() => {})); }
+  return x;
+}
+self.addEventListener("fetch", e => { if (e.request.method === "GET" && e.request.destination === "image" && ENTREGA.test(e.request.url)) e.respondWith(foto(e)); });
 const ONDE = /^(?:#\/|(?:home|reels|chat|conversa|cartas|musicas|galeria|notificacoes)\.html(?:[?#]|$))/;
 self.addEventListener("push", e => { let d = {}; try { d = e.data?.json() || {}; } catch { d = { body: e.data?.text() || "" }; } const url = typeof d.url === "string" && ONDE.test(d.url) ? d.url : "#/atividade"; e.waitUntil(self.registration.showNotification(String(d.title || "Looply").slice(0, 80), { body: String(d.body || "").slice(0, 180), icon: "icone/192.png", badge: "icone/64.png", data: { url } })); });
 self.addEventListener("notificationclick", e => { e.notification.close(); const u = new URL(e.notification.data?.url || "./", self.registration.scope).href; e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(l => l[0] ? l[0].focus().then(c => c.navigate(u)) : self.clients.openWindow(u))); });
