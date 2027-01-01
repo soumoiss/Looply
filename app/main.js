@@ -1,4 +1,4 @@
-import { run, S, marca, $, $$, h, ic, paint, node, own, acts, openTab, resetTabs, closeAll, go, onChange, avisaTelas, banner, buzz, person, nameOf, top, wait, SPRING, calm } from "./core.js";
+import { run, limpaDegrau, S, marca, $, $$, h, ic, paint, node, own, acts, openTab, resetTabs, closeAll, go, onChange, avisaTelas, banner, buzz, person, nameOf, top, wait, SPRING, calm } from "./core.js";
 import { encerra, session, rpc, get, loadMe, loadPeople, pulso, aoPulso, comecou, ativo } from "./api.js";
 import "./aparelho.js"; import { raiz as RAIZ } from "./atual.js"; import { splash } from "./splash.js";
 import { authScreen } from "./entrada.js";
@@ -49,7 +49,7 @@ let pt = 0; function T_presence() { clearInterval(pt); const f = () => S.me && a
 // as fotos da galera que aparecem na abertura ficam guardadas no aparelho
 let gt = 0; function galera(ms) { clearTimeout(gt); gt = setTimeout(() => S.me && import("./galera.js").then(m => m.renova()).catch(e => console.warn(e)), ms); } onChange(() => galera(15000), "galeria");
 if (window.LooplyTeste) onChange(pulso); onChange(() => setTimeout(() => notices().catch(() => {}), 500), "geral"); let pp = 0; onChange(() => { clearTimeout(pp); pp = setTimeout(() => S.me && loadPeople().catch(() => {}), 1500); }, "geral");
-addEventListener("hashchange", () => { const h_ = location.hash; if (!h_.startsWith("#/")) return; if (h_.startsWith("#/convite/")) { if (!S.me) authScreen(start, h_.split("/")[2]); return; } if (S.me) route(h_); else pendente = h_; });
+addEventListener("hashchange", () => { const h_ = location.hash; if (!h_.startsWith("#/")) return; if (h_.startsWith("#/convite/")) { if (!S.me) authScreen(start, h_.split("/")[2]); return; } if (S.me) Promise.resolve(route(h_)).finally(limpaDegrau); else pendente = h_; });
 
 let pendente = location.hash.startsWith("#/") ? location.hash : "";
 const convite = pendente.startsWith("#/convite/") ? pendente.split("/")[2] : "";

@@ -103,7 +103,15 @@ export function solta(l) { const i = layers.indexOf(l); if (i < 0) return; layer
 let naAba = false, sozinho = false, bt = 0; const ajusta = () => { clearTimeout(bt); bt = setTimeout(() => { if (layers.length || free || pend || !S.tab) return; const quer = S.tab !== "inicio"; if (quer === naAba) return; naAba = quer; if (quer) history.pushState({ n: 0, aba: 1 }, ""); else { sozinho = pend = true; history.back(); } }, 120); };
 // voltar (gesto, botão, Esc, X, tocar fora ou arrastar) pergunta antes de jogar fora o que ficou por terminar
 let perguntando = false; export const sai = async l => { if (!l) return; if (!l.sujo?.()) return close(l); if (perguntando) return; perguntando = true; try { if (await ask({ title: l.perde || "Descartar?", ok: "Descartar", red: true })) close(l); } finally { perguntando = false; } };
-addEventListener("popstate", e => { pend = false; if (sozinho || later.length) { sozinho = false; later.splice(0).forEach(f => f()); return; } const n = e.state?.n || 0; if (!layers.length && naAba && e.state && !n && !e.state.aba) { naAba = false; openTab("inicio"); return; } if (layers.length > n && !e.state?.x) { while (layers.length > n) { const l = layers.at(-1), preso = l.guard && !l.guard(); if (preso || l.sujo?.()) { history.pushState({ n: layers.length }, ""); if (!preso) sai(l); return; } layers.pop().hide(); } settle(); } ajusta(); });
+// um endereço interno (#/…), aberto por um aviso ou por um link, cria um degrau no histórico que não leva a nada: ele é pulado sozinho
+const degrau = () => { if (pend) return; sozinho = pend = true; history.back(); }; export const limpaDegrau = () => setTimeout(() => { if (history.state?.pula && !layers.length) degrau(); }, 500);
+addEventListener("popstate", e => {
+  const st = e.state, n = st?.n || 0; if (!st && location.hash.startsWith("#/")) { history.replaceState({ n: layers.length, pula: 1, aba: naAba ? 1 : 0 }, ""); return; }
+  pend = false; if (sozinho || later.length) { sozinho = false; later.splice(0).forEach(f => f()); if (st?.pula && !layers.length && !n) degrau(); else ajusta(); return; }
+  if (!layers.length && naAba && !n && !st?.aba) { naAba = false; openTab("inicio"); if (st?.pula) degrau(); return; }
+  if (layers.length > n && !st?.x) { while (layers.length > n) { const l = layers.at(-1), preso = l.guard && !l.guard(); if (preso || l.sujo?.()) { history.pushState({ n: layers.length }, ""); if (!preso) sai(l); return; } layers.pop().hide(); } settle(); }
+  if (st?.pula && layers.length === n) degrau(); ajusta();
+});
 export const back = () => { if (layers.length) sai(layers.at(-1)); }; export const closeAll = () => { if (layers.length) close(layers[0]); };
 export const top = () => layers.at(-1);
 const screens = () => layers.filter(l => l.kind === "screen"); export const telas = () => screens();
