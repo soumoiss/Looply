@@ -433,6 +433,8 @@ open class Tela : Activity() {
             "entra" -> volta.postMessage(JSONObject().put("t", "entra").put("u", Cofre.le(this)?.optString("u").orEmpty()).put("p", Cofre.le(this)?.optString("p").orEmpty()).toString())
             "estado" -> volta.postMessage(estado())
             "libera" -> liberar(m.optString("o"))
+            // baixa o aplicativo novo aqui dentro e entrega ao instalador do Android
+            "atualiza" -> if (!janela) Atualiza.comeca(this) { r -> runOnUiThread { runCatching { volta.postMessage(r.put("t", "atualiza").toString()) } } }
             // foto de perfil de alguém, para as notificações e as chamadas
             "rosto" -> Rostos.guarda(this, m.optString("u"), if (m.optString("d").isBlank()) ByteArray(0) else Base64.decode(m.optString("d"), Base64.DEFAULT))
             // a janela de compartilhar terminou; com rota, continua dentro do Looply

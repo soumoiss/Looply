@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Só as fotos e os vídeos que a câmera do aparelho acabou de fazer para o Why Now. -->
     <cache-path name="why_now_camera" path="why-now-camera/" />
+    <!-- O aplicativo novo, entregue ao instalador do Android. -->
+    <cache-path name="novo" path="novo/" />
 </paths>

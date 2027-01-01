@@ -9,10 +9,11 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -33,12 +34,16 @@ jobs:
           umask 077; export LOOPLY_ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/looply.jks"
           printf %s "$CHAVE_B64" | base64 --decode > "$LOOPLY_ANDROID_KEYSTORE_FILE"
           cd android && chmod +x gradlew && ./gradlew --no-daemon --stacktrace assembleRelease
-          rm -f "$LOOPLY_ANDROID_KEYSTORE_FILE"; cp app/build/outputs/apk/release/app-release.apk ../Looply.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Looply.apk
+          # o mesmo aplicativo com número menor, só para provar que ele se atualiza por dentro
+          GITHUB_RUN_NUMBER=1 ./gradlew --no-daemon assembleRelease; mkdir -p ../menor; cp app/build/outputs/apk/release/app-release.apk ../menor/Looply.apk
+          rm -f "$LOOPLY_ANDROID_KEYSTORE_FILE"
       - name: Conferir se atualiza por cima do aplicativo instalado
         run: |
           set -euo pipefail
           T="$ANDROID_HOME/build-tools/36.0.0"; "$T/apksigner" verify --verbose Looply.apk
           gh release download android-v3.0.16-preview-download-20261110 -p '*.apk' -D antes
+          for v in 4.1.4 3.0.5-signed-20261031; do gh release download "android-v$v" -p '*.apk' -D "velhos/$v"; done
           cert() { "$T/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1; }
           test -n "$(cert Looply.apk)"; test "$(cert Looply.apk)" = "$(cert "$(ls antes/*.apk | head -1)")"
           "$T/aapt" dump badging Looply.apk | tee sobre.txt | head -3; grep -q "name='com.looply.app'" sobre.txt
@@ -56,11 +61,12 @@ jobs:
           arch: x86_64
           profile: pixel_7
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back virtualscene -camera-front emulated
-          script: timeout 1250 python3 android/prova.py
+          script: timeout 1750 python3 android/prova.py
       - name: Publicar para baixar
         run: |
           V=$(sed -n "s/.*versionName='\([0-9.]*\)'.*/\1/p" sobre.txt | head -1)
           gh release create "android-v$V" Looply.apk --title "Looply $V para Android" --notes "Baixe Looply.apk e instale por cima do atual." --latest
+          gh workflow run pages.yml --ref main
       - name: Guardar as provas
         if: always()
         run: |
