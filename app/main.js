@@ -1,6 +1,6 @@
 import { run, ask, limpaDegrau, S, marca, $, $$, h, ic, paint, node, own, acts, openTab, resetTabs, closeAll, go, onChange, avisaTelas, banner, buzz, person, nameOf, top, wait, SPRING, calm } from "./core.js";
 import { encerra, session, rpc, get, loadMe, loadPeople, pulso, aoPulso, comecou, ativo } from "./api.js";
-import "./aparelho.js"; import { raiz as RAIZ } from "./atual.js"; import { splash } from "./splash.js";
+import "./aparelho.js"; import { raiz as RAIZ } from "./atual.js"; import { splash } from "./splash.js"; import { fotos, renova } from "./galera.js";
 import { authScreen } from "./entrada.js";
 import "./pessoas.js"; import "./reels.js"; import { abreAgora } from "./stories.js"; import "./camera.js"; import "./estudio.js"; import "./chat.js"; import "./sala.js"; import "./jogos.js"; import "./cartas.js"; import "./musica.js"; import "./galeria.js"; import "./ajustes.js"; import "./adm.js"; import { receber } from "./receber.js";
 import { lente } from "./vidro.js"; import { notices } from "./avisos.js"; import { incoming, atenderPorFora } from "./ligacao.js"; import { describe, limpa } from "./sala.js"; import { frase } from "./feed.js";
@@ -47,7 +47,7 @@ export async function start() {
 }
 let pt = 0; function T_presence() { clearInterval(pt); const f = () => S.me && ativo() && rpc("v37_chat_presence_heartbeat").then(() => avisaTelas("presenca")).catch(() => {}); f(); pt = setInterval(f, window.LooplyTeste ? 30000 : 60000); }
 // as fotos da galera que aparecem na abertura ficam guardadas no aparelho
-let gt = 0; function galera(ms) { clearTimeout(gt); gt = setTimeout(() => S.me && import("./galera.js").then(m => m.renova()).catch(e => console.warn(e)), ms); } onChange(() => galera(15000), "galeria");
+let gt = 0; function galera(ms) { clearTimeout(gt); const ja = !visto && !fotos().length && Boolean($("#splash")); gt = setTimeout(() => S.me && renova(ja).catch(e => console.warn(e)), ja ? 0 : ms); } onChange(() => galera(15000), "galeria");
 if (window.LooplyTeste) onChange(pulso); onChange(() => setTimeout(() => notices().catch(() => {}), 500), "geral"); let pp = 0; onChange(() => { clearTimeout(pp); pp = setTimeout(() => S.me && loadPeople().catch(() => {}), 1500); }, "geral");
 addEventListener("hashchange", () => { const h_ = location.hash; if (!h_.startsWith("#/")) return; if (h_.startsWith("#/convite/")) { if (!S.me) authScreen(start, h_.split("/")[2]); return; } if (S.me) Promise.resolve(route(h_)).finally(limpaDegrau); else pendente = h_; });
 

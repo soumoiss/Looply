@@ -1,5 +1,5 @@
 // A galera na abertura: miniaturas de fotos da galeria, guardadas só neste aparelho. A página de entrada é aberta a qualquer um, então nada disso sai do Looply.
-import { S, wait } from "./core.js"; import { get, arquivo } from "./api.js";
+import { S, wait, link } from "./core.js"; import { get, arquivo } from "./api.js";
 const K = "looply.galera", N = 12, LW = 300, LH = 390, DIA = 864e5;
 const le = () => { try { const g = JSON.parse(localStorage.getItem(K)); return Array.isArray(g?.l) ? g : { l: [], em: 0 }; } catch { return { l: [], em: 0 }; } };
 const grava = g => { for (let n = g.l.length; n >= 0; n -= 3) try { localStorage.setItem(K, JSON.stringify({ ...g, l: g.l.slice(0, n) })); return; } catch {} };
@@ -21,9 +21,9 @@ async function mini(blob, giro = 0) {
   const s = o.toDataURL("image/webp", .68); return s.startsWith("data:image/webp") ? s : o.toDataURL("image/jpeg", .7);
 }
 
-let indo = false;
-/** Enche a parede aos poucos, tira na hora o que deixou de ser de todos e troca duas fotos por dia. */
-export async function renova() {
+let indo = false; const avisa = fim => dispatchEvent(new CustomEvent("looply:galera", { detail: { fim } }));
+/** Enche a parede aos poucos, tira na hora o que deixou de ser de todos e troca duas fotos por dia. Com "ja", a abertura está esperando: vêm as miniaturas, quatro de cada vez. */
+export async function renova(ja) {
   if (indo || !S.me) return; indo = true;
   try {
     const eu = S.me.id, [m, gente, minhas, aj] = await Promise.all([get("community_gallery_media", { select: "id,storage_path", kind: "eq.image", visibility: "eq.members", publication_state: "eq.published", order: "created_at.desc", limit: 400 }), get("gallery_media_people", { select: "media_id,person_id" }), get("gallery_private_items", { select: "media_id" }), get("gallery_media_adjustments", { select: "media_id,rotation" })]);
@@ -32,8 +32,8 @@ export async function renova() {
     const troca = g.l.length >= Math.min(N, pode.length) && Date.now() - (g.em || 0) > DIA && pode.length > g.l.length ? 2 : 0, tem = new Set(g.l.map(x => x.id)), livres = pode.filter(x => !tem.has(x.id)).sort(() => Math.random() - .5);
     // primeiro uma foto de cada pessoa marcada, depois as outras com gente, depois o resto
     const ordem = [], poe = x => x && !ordem.includes(x) && ordem.push(x); for (const p of [...new Set(gente.map(x => x.person_id))].sort(() => Math.random() - .5)) poe(livres.find(x => !ordem.includes(x) && gente.some(y => y.person_id === p && y.media_id === x.id))); const cg = new Set(gente.map(x => x.media_id)); livres.filter(x => cg.has(x.id)).forEach(poe); livres.forEach(poe);
-    for (const x of ordem.slice(0, Math.max(N - g.l.length, troca))) {
-      if (S.me?.id !== eu || document.hidden) break; try { const s = await mini(await arquivo("looply-gallery|" + x.storage_path), giro[x.id]); if (g.l.length >= N) g.l.shift(); g.l.push({ id: x.id, g: giro[x.id] || 0, s }); g.em = Date.now(); grava(g); } catch (e) { console.warn(e); } await wait(500);
-    }
-  } finally { indo = false; }
+    const fila = ordem.slice(0, Math.max(N - g.l.length, troca)), pega = async x => { if (ja) try { const r = await fetch(await link("looply-gallery|" + x.storage_path + "#mini")); if (r.ok) return await r.blob(); } catch {} return arquivo("looply-gallery|" + x.storage_path); };
+    const uma = async () => { for (let x; x = fila.shift();) { if (S.me?.id !== eu || document.hidden) return; try { const s = await mini(await pega(x), giro[x.id]); if (g.l.length >= N) g.l.shift(); g.l.push({ id: x.id, g: giro[x.id] || 0, s }); g.em = Date.now(); grava(g); if (ja && g.l.length === 6) avisa(); } catch (e) { console.warn(e); } if (!ja) await wait(500); } };
+    await Promise.all(Array.from({ length: ja ? 4 : 1 }, uma));
+  } finally { indo = false; avisa(true); }
 }

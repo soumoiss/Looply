@@ -165,7 +165,7 @@ export class Palco {
     const W = Math.ceil(w * q), H = Math.ceil(h * q); if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } const g = c.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.setTransform(q, 0, 0, q, W / 2, H / 2); TIPO[i.t].pinta(g, i, this.song, performance.now() - this.t0, this.toca);
   }
   // repinta quem se mexe
-  anda() { const v = this.itens.some(vivo); if (!v) { cancelAnimationFrame(this.raf); this.raf = 0; return; } if (this.raf) return; const f = t => { this.raf = requestAnimationFrame(f); if (t - this.quadro < 30 || document.hidden) return; this.quadro = t; for (const i of this.itens) if (vivo(i) && i._ && this.no.has(i.id)) this.pinta(i); }; this.raf = requestAnimationFrame(f); }
+  anda() { const v = this.itens.some(vivo); if (!v) { cancelAnimationFrame(this.raf); this.raf = 0; return; } if (this.raf) return; const f = t => { this.raf = requestAnimationFrame(f); if (t - this.quadro < 30 || document.hidden || this.el.closest(".under")) return; this.quadro = t; for (const i of this.itens) if (vivo(i) && i._ && this.no.has(i.id)) this.pinta(i); }; this.raf = requestAnimationFrame(f); }
   item(id) { return this.itens.find(i => i.id === id); }
   fim() { clearTimeout(this._t); cancelAnimationFrame(this.raf); this.raf = 0; this.ro.disconnect(); this.no.forEach(n => n.remove()); this.no.clear(); this.tela.remove(); }
 }
