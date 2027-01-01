@@ -45,7 +45,7 @@ jobs:
           set -euo pipefail
           T="$ANDROID_HOME/build-tools/36.0.0"; "$T/apksigner" verify --verbose Looply.apk
           gh release download android-v3.0.16-preview-download-20261110 -p '*.apk' -D antes
-          for v in 4.1.4 3.0.2-debug-download-20261030; do gh release download "android-v$v" -p '*.apk' -D "velhos/$v"; done
+          for v in 4.1.4 3.0.2-debug-download-20261030 4.2.10; do gh release download "android-v$v" -p '*.apk' -D "velhos/$v"; done
           cert() { "$T/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1; }
           test -n "$(cert Looply.apk)"; test "$(cert Looply.apk)" = "$(cert "$(ls antes/*.apk | head -1)")"
           "$T/aapt" dump badging Looply.apk | tee sobre.txt | head -3; grep -q "name='com.looply.app'" sobre.txt

@@ -3,7 +3,7 @@ import { S, $, $$, h, ic, raw, paint, view, go, own, sheet, menu, ask, toast, oo
 import { rpc, room } from "./api.js";
 import { damas, xadrez, ligue4, pontinhos, serve, frota } from "./regras.js"; if (window.LooplyTeste) window.LooplyTeste.regras = { damas, xadrez, ligue4, pontinhos, serve, frota };
 import { seloSvg, SELOS } from "./selos.js";
-import { confete } from "./jogos.js";
+import { confete } from "./jogos.js"; import { voz, botaoVoz } from "./voz.js"; import { cota } from "./cota.js";
 import { rooms, loadRooms, roomPic } from "./chat.js";
 
 const T = (d, c = "") => `<path class="${c}" d="${d}"/>`, sv = (x, v = "0 0 120 120") => `<svg viewBox="${v}" aria-hidden="true">${x}</svg>`;
@@ -42,7 +42,7 @@ export const ARTE = {
   velha: T("M41 9C39 40 42 80 40 112M80 8C82 42 78 76 81 111M8 41C40 39 80 42 112 40M9 81C42 79 78 83 111 80", "gr") + T("M14 14l16 16M30 14L14 30M90 90l16 16M106 90L90 106", "x") + `<circle class="o" cx="60" cy="60" r="10"/>`,
   gartic: T("M14 86c18-52 30 24 46-18s22-44 30-20-6 44-24 40", "x") + T("M78 96l22-26 8 7-22 26-12 4z", "o")
 };
-export const NOMES = { damas: "Damas", xadrez: "Xadrez", cores: "Cores", domino: "Dominó", batalha: "Batalha naval", ligue4: "Ligue 4", stop: "Stop", pontinhos: "Pontinhos", memoria: "Memória", gartic: "Gartic", velha: "Velha" };
+export const NOMES = { damas: "Damas", xadrez: "Xadrez", cores: "Uno", domino: "Dominó", batalha: "Batalha naval", ligue4: "Ligue 4", stop: "Stop", pontinhos: "Pontinhos", memoria: "Memória", gartic: "Gartic", velha: "Velha" };
 export const MAX = { damas: 2, xadrez: 2, ligue4: 2, batalha: 2, pontinhos: 4, memoria: 4, domino: 4, cores: 8, stop: 12 };
 export const arte = k => raw(sv(ARTE[k]));
 export const abre = (id, k) => k === "velha" || k === "gartic" ? go(k, { id }) : go("partida", { id, tipo: k });
@@ -67,15 +67,17 @@ view("jogos", (el, _, ctx) => {
   const load = async () => { l = (await rpc("v65_jogos", { p_conversation_id: null })).filter(x => ["ativa", "aberta"].includes(x.status) && (x.status === "aberta" || x.jogadores.includes(S.me.id))).sort((a, b) => devo(b) - devo(a)); draw(); if (!rooms.length) { await loadRooms(); draw(); } }; draw(); load().catch(oops); ctx.live(load, "jogos");
 });
 
+// jogos sem segredo na mesa: a jogada pode ir inteira de um aparelho para o outro
+const ABERTO = new Set(["damas", "xadrez", "ligue4", "pontinhos"]);
 view("partida", (el, { id, tipo }, ctx) => {
-  const me = S.me.id, nome = NOMES[tipo]; let quando = 0, tl = 0, g = null, pronto = false, off = 0, vista = 0, festa = "", viva = 0, parado = 0;
+  const me = S.me.id, nome = NOMES[tipo]; let w = null, quando = 0, tl = 0, g = null, pronto = false, off = 0, vista = 0, festa = "", viva = 0, parado = 0;
   el.innerHTML = `<div class="pa-h"></div><div class="pa-c pa-${tipo}"></div><div class="pa-f"></div>`; const H = $(".pa-h", el), C = $(".pa-c", el), F = $(".pa-f", el);
   const jogo = () => g.jogadores.includes(me), minhaVez = () => g.status === "ativa" && g.vez === me, outro = (u = me) => g.jogadores.find(x => x !== u), pri = u => nameOf(person(u)).split(" ")[0], lugar = u => g.jogadores.indexOf(u), agora = () => Date.now() + off;
   const recebe = (r, f) => { if (!r) return; if (!f && !r.recusado && g && r.id === g.id && r.versao < g.versao) return; const a = g; g = r; off = Date.parse(r.agora) - Date.now(); viva = Date.now(); if (a && a.id === g.id && a.versao !== g.versao && g.ultimo !== me) { buzz(g.vez === me ? [10, 40, 14] : 6); } if (a?.id !== g.id || a.opcoes.rodada !== g.opcoes.rodada) M?.zera?.(); draw(); };
-  const fala = () => w.send({ type: "broadcast", event: "ttt", payload: { type: "updated", gameId: g?.id, conversationId: id } });
+  const diz = x => w.send({ type: "broadcast", event: "ttt", payload: { type: "jogo", ...x } }), fala = () => diz({ id: g?.id, v: g?.versao });
   const manda = async (n, a) => { try { quando = Date.now(); const r = await rpc(n, a); quando = Date.now(); recebe(r); if (!r?.recusado) fala(); return r; } catch (e) { await load(true).catch(() => {}); if (!/too_many|need_players|game_full/.test(e.message)) throw e; } };
   const load = async f => { if (g && ["ativa", "aberta"].includes(g.status)) return recebe(await rpc("v65_jogo_ver", { p_id: g.id }), f); const x = (await rpc("v65_jogos", { p_conversation_id: id })).find(y => y.tipo === tipo); pronto = true; if (x && (x.id !== g?.id || x.em !== g.em || f)) recebe(await rpc("v65_jogo_ver", { p_id: x.id }), f); else draw(); };
-  const lance = (estado, vez, fim = false, venc = null) => { const v = g.versao; g = { ...g, estado: tipo === "memoria" ? { ...estado, cartas: g.estado.cartas } : estado, vez: fim ? null : vez, status: fim ? "fim" : "ativa", vencedor: venc, ultimo: me, versao: v + 1, placar: fim && venc ? { ...g.placar, [venc]: (g.placar[venc] || 0) + 1 } : g.placar }; draw(); buzz(8); return manda("v65_jogo_lance", { p_id: g.id, p_versao: v, p_estado: estado, p_vez: vez, p_fim: fim, p_vencedor: venc }); };
+  const lance = (estado, vez, fim = false, venc = null) => { const v = g.versao; g = { ...g, estado: tipo === "memoria" ? { ...estado, cartas: g.estado.cartas } : estado, vez: fim ? null : vez, status: fim ? "fim" : "ativa", vencedor: venc, ultimo: me, versao: v + 1, placar: fim && venc ? { ...g.placar, [venc]: (g.placar[venc] || 0) + 1 } : g.placar }; draw(); buzz(8); if (ABERTO.has(tipo)) { const x = { ...g, agora: new Date(agora()).toISOString() }; if (JSON.stringify(x).length < 10500) diz({ g: x }); } return manda("v65_jogo_lance", { p_id: g.id, p_versao: v, p_estado: estado, p_vez: vez, p_fim: fim, p_vencedor: venc }); };
   const fx = (a, b, html, ms = 380) => { if (calm || !a || !b) return; const n = node(`<div class="voa">${html}</div>`), r = el.getBoundingClientRect(); Object.assign(n.style, { left: a.left - r.left + "px", top: a.top - r.top + "px", width: a.width + "px", height: a.height + "px" }); el.append(n); return n.animate([{ transform: "none" }, { transform: `translate(${b.left + b.width / 2 - a.left - a.width / 2}px,${b.top + b.height / 2 - a.top - a.height / 2}px) scale(${b.width / a.width})` }], { duration: ms, easing: EASE }).finished.finally(() => n.remove()); };
 
   // ---------- quem está na mesa ----------
@@ -179,12 +181,17 @@ view("partida", (el, { id, tipo }, ctx) => {
   if (!M) return;
 
   const draw = () => {
-    const a = g?.status === "ativa", dentro = g && jogo(); el.classList.toggle("on", Boolean(a)); paint(H, bar(nome, dentro && (a || g.status === "aberta") ? h`<button class="round glass" data-a="sair" aria-label="Sair do jogo">${ic("flag")}</button>` : ""));
+    const a = g?.status === "ativa", dentro = g && jogo(); el.classList.toggle("on", Boolean(a)); paint(H, bar(nome, h`${botaoVoz(el._voz)}${dentro && (a || g.status === "aberta") ? h`<button class="round glass" data-a="sair" aria-label="Sair do jogo">${ic("flag")}</button>` : ""}`));
     if (!g || g.status === "cancelada") { C.className = "pa-c pa-ini"; paint(C, h`<div class="pa-i">${arte(tipo)}</div>`); paint(F, pronto || g ? h`<div class="pf-z"><button class="btn" data-a="cria">Jogar</button></div>` : ""); return; }
     if (g.status === "aberta") { C.className = "pa-c pa-ini"; const n = g.jogadores.length; paint(C, h`<div class="pa-i">${arte(tipo)}</div><div class="g-s">${g.jogadores.map(u => h`<div data-k="${u}">${avatar(person(u), 64)}<b>${pri(u)}</b></div>`)}</div>${M.lobby?.() || ""}`); paint(F, h`<div class="pf-z">${!dentro ? n < MAX[tipo] ? h`<button class="btn" data-a="entra">Entrar</button>` : "" : n < 2 ? h`<div class="spin"></div>` : h`<button class="btn" data-a="comeca">Começar</button>`}</div>`); return; }
     C.className = `pa-c pa-${tipo}`; C.style.setProperty("--qn", g.jogadores.length); M.draw();
     if (g.status === "fim") { paint(F, fimDe()); const k = g.id + "." + (g.opcoes.rodada || 0); if (festa !== k) { const novo = vista && festa !== null; festa = k; if (novo && g.vencedor === me) { setTimeout(() => confete(el, 110), 450); buzz([20, 60, 20, 60, 40]); } } } else if (!["cores", "domino", "batalha", "stop"].includes(tipo)) paint(F, passou()); vista = 1;
   };
-  own(el, { cria: () => manda("v65_jogo_cria", { p_conversation_id: id, p_tipo: tipo, p_opcoes: {} }), nada: () => {}, ...Object.fromEntries(["entra", "comeca", "denovo", "pula"].map(a => [a, () => manda("v65_jogo_mesa", { p_id: g.id, p_acao: a })])), sair: async () => { if (g.status === "aberta") { await manda("v65_jogo_mesa", { p_id: g.id, p_acao: "sai" }); if (g.status === "cancelada" || !jogo()) back(); return; } if (await ask({ title: "Desistir da partida?", ok: "Desistir", red: true })) { await manda("v65_jogo_mesa", { p_id: g.id, p_acao: "sai" }); } }, ...M.acts });
-  draw(); load().catch(oops); const w = room(id, m => { if (m.type === "invalidate") return; quando = Date.now(); clearTimeout(tl); load().catch(() => {}); }, false, "jogos"); ctx.live(() => { clearTimeout(tl); if (Date.now() - quando > 2400) return load(); tl = setTimeout(() => ctx.alive() && !(g?.status === "ativa" && g.vez === me) && load().catch(() => {}), 2600); }, "jogos"); const tq = setInterval(() => { if (!g) return; M.tic?.(); if (!parado--) { parado = 20; if (g.status === "ativa" && g.jogadores.length > 2) draw(); } }, 250); ctx.off(() => { clearInterval(tq); clearTimeout(tl); w.close(); });
+  own(el, { voz: () => el._voz?.troca(), cria: () => manda("v65_jogo_cria", { p_conversation_id: id, p_tipo: tipo, p_opcoes: {} }), nada: () => {}, ...Object.fromEntries(["entra", "comeca", "denovo", "pula"].map(a => [a, () => manda("v65_jogo_mesa", { p_id: g.id, p_acao: a })])), sair: async () => { if (g.status === "aberta") { await manda("v65_jogo_mesa", { p_id: g.id, p_acao: "sai" }); if (g.status === "cancelada" || !jogo()) back(); return; } if (await ask({ title: "Desistir da partida?", ok: "Desistir", red: true })) { await manda("v65_jogo_mesa", { p_id: g.id, p_acao: "sai" }); } }, ...M.acts });
+  draw(); load().catch(oops); const ver = () => { quando = Date.now(); clearTimeout(tl); load().catch(() => {}); }, h2 = room(id, m => m.type !== "invalidate" && ver(), false, "jogos");
+  // a jogada do outro chega direto do aparelho dele e aparece na hora; logo depois o servidor confirma
+  let cf = 0; w = room(id, m => { const x = m.payload; if (m.type === "pronta") { Z.oi(); return ver(); } if (m.type !== "broadcast" || !x) return; if (x.type === "voz") return void Z.ouve(m.user_id, x).catch(e => console.warn(e)); if (x.type !== "jogo") return;
+    if (x.g && ABERTO.has(tipo) && g && x.g.id === g.id) { if (x.g.versao > g.versao && g.jogadores.includes(m.user_id)) { quando = Date.now(); recebe(x.g); } clearTimeout(cf); cf = setTimeout(() => ctx.alive() && load(true).catch(() => {}), 1500); return; } if (!g || x.id !== g.id || !(x.v <= g.versao)) ver(); }, true); const Z = voz(w, id, draw); el._voz = Z; if (!rooms.length) loadRooms().catch(() => {});
+  // esperando o outro jogar: confere sozinho, mesmo que nenhum aviso chegue
+  const tv = setInterval(() => { if (!g || document.hidden || !ctx.alive() || !(g.status === "aberta" || g.status === "ativa" && g.vez !== me)) return; if (Date.now() - viva > (w.aberta() ? 5000 : 1800) * (cota.nivel > 1 ? 3 : 1)) { viva = Date.now(); load().catch(() => {}); } }, 600); ctx.live(() => { clearTimeout(tl); if (Date.now() - quando > 2400) return load(); tl = setTimeout(() => ctx.alive() && !(g?.status === "ativa" && g.vez === me) && load().catch(() => {}), 2600); }, "jogos"); const tq = setInterval(() => { if (!g) return; M.tic?.(); if (!parado--) { parado = 20; if (g.status === "ativa" && g.jogadores.length > 2) draw(); } }, 250); ctx.off(() => { clearInterval(tq); clearInterval(tv); clearTimeout(tl); clearTimeout(cf); Z.fim(); h2.close(); setTimeout(() => w.close(), 250); });
 }, { cls: "jogo partida" });

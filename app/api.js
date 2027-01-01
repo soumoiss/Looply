@@ -119,7 +119,7 @@ let mexeu = Date.now(), emUso = () => false; export const setEmUso = f => { emUs
 export const ativo = () => Boolean(T) || emUso() || Date.now() > pausaAte && document.visibilityState === "visible" && Date.now() - mexeu < 6e5;
 for (const e of ["pointerdown", "keydown", "touchstart", "wheel"]) addEventListener(e, () => { const parado = Date.now() - mexeu > 6e5; mexeu = Date.now(); if (parado) acorda(); }, { passive: true, capture: true });
 // De qual assunto trata cada gravação: a tela certa recarrega na hora e os outros aparelhos ficam sabendo.
-const ASSUNTO = [[/^v(3_call_signal_send|63_call_envia)/, "liga"], [/^(v25_ttt|v26_gartic|v65_)/, "jogos"], [/^send_story_reply/, "chat"], [/^(chat_|conversation|group_covers|mark_conversation|v4_create_conversation|v36_|v38_|v39_|v41_|v42_|v43_|v44_|v46_|v10_|v52_)/, "chat"], [/^(stor|v5_create_story|v5_attach_story|v5_add_story|record_story)/, "agora"], [/^(post|comment|v5_create_post|v5_attach_post|v4_create_selected|v13_set|v11_set_follow)/, "feed"], [/^(community_letters|letter_|looply_letter|scheduled_|archived_|v24_|v29_|v23_mark_community|v26_hide_sent|v60_schedule|looply_register)/, "cartas"], [/^(community_gallery|gallery_|archive_media|set_gallery|v8_|v3_cleanup|v60_gallery)/, "galeria"], [/^(music_|v6_|v7_|v66_)/, "musica"], [/^v67_(chamada|adm_)/, "adm"], [/^notifications/, "avisos"], [/^v11_edit_profile/, "feed"], [/./, "geral"]];
+const ASSUNTO = [[/^v(3_call_signal_send|63_call_envia)/, "liga"], [/^(v25_ttt|v26_gartic|v65_)/, "jogos"], [/^send_story_reply/, "chat"], [/^(chat_|conversation|group_covers|mark_conversation|v4_create_conversation|v36_|v38_|v39_|v41_|v42_|v43_|v44_|v46_|v10_|v52_)/, "chat"], [/^(stor|v5_create_story|v5_attach_story|v5_add_story|record_story)/, "agora"], [/^(post|comment|v5_create_post|v5_attach_post|v4_create_selected|v13_set|v11_set_follow)/, "feed"], [/^(community_letters|letter_|looply_letter|scheduled_|archived_|v24_|v29_|v23_mark_community|v26_hide_sent|v60_schedule|looply_register)/, "cartas"], [/^(community_gallery|gallery_|archive_media|set_gallery|v8_|v3_cleanup|v60_gallery)/, "galeria"], [/^(music_|v6_|v7_|v66_)/, "musica"], [/^v6(7_adm_|9_chamada)/, "adm"], [/^notifications/, "avisos"], [/^v11_edit_profile/, "feed"], [/./, "geral"]];
 const tocados = new Set(); let lt = 0, membros = () => null; export const setMembros = f => { membros = f; };
 const sala = x => { const v = x?.conversation_id || x?.p_conversation_id || (Array.isArray(x?.p_conversation_ids) && x.p_conversation_ids.length === 1 ? x.p_conversation_ids[0] : ""); return String(v || "").replace(/^eq\./, ""); };
 function escreveu(n, a, r) {
@@ -158,7 +158,7 @@ async function liga() {
 }
 function ouve(m) {
   if (m.type === "typing" && m.c) { const d = digitam.get(m.c) || new Map(); m.on ? d.set(m.user_id, Date.now()) : d.delete(m.user_id); digitam.set(m.c, d); avisaTelas("digita"); if (m.on) setTimeout(() => avisaTelas("digita"), 9100); return; }
-  if (m.type !== "pulse") return; for (const f of espias) f(m); if (document.visibilityState === "visible" || emUso()) jaja(40);
+  if (m.type !== "pulse") return; for (const f of espias) f(m); if (m.g?.includes("liga")) dispatchEvent(new Event("looply:liga")); if (document.visibilityState === "visible" || emUso()) jaja(40);
 }
 const conta = m => { const c = m.c, to = c ? membros(c) : null; if (linha.ok) try { linha.ws.send(JSON.stringify({ type: "pulse", ...m, ...(to ? { to } : {}) })); } catch {} };
 export const avisaSala = c => conta({ g: ["chat"], c });
@@ -167,8 +167,20 @@ export const digito = (c, on) => { const to = membros(c); if (linha.ok && to) { 
 // Sala aberta: na conversa, só interessa a chamada; nos jogos, cada traço passa direto entre os aparelhos.
 export const ponteWs = async (conv, id) => { await emDia(); const r = await fetch(LIVE + "/api/ponte-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: conv, call_id: id }) }), { ticket } = await r.json(); if (!ticket) throw Error("ponte"); const ws = new WebSocket(LIVE.replace("https", "wss") + "/api/ponte?conversation_id=" + conv + "&call_id=" + id, "looply.ticket." + ticket); ws.binaryType = "arraybuffer"; return ws; };
 export function room(id, on, jogo, assunto = "liga") {
-  if (!T && !jogo) { const f = m => m.c === id && m.g?.includes(assunto) && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
-  let ws = null, dead = false, q = []; const start = async () => { try { if (!T) await emDia(); const r = await fetch(LIVE + "/api/realtime-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; ws = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket); ws.addEventListener("open", () => q.splice(0).forEach(m => ws.send(m))); ws.addEventListener("message", e => { try { on(JSON.parse(e.data)); } catch {} }); ws.addEventListener("close", () => { if (!dead) setTimeout(start, 1500); }); } catch { if (!dead) setTimeout(start, 4000); } }; start(); return { send(m) { const t = JSON.stringify(m); ws?.readyState === 1 ? ws.send(t) : q.push(t); }, close() { dead = true; ws?.close(); } };
+  if (!T && !jogo) { const f = m => (!m.c || m.c === id) && m.g?.includes(assunto) && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
+  // sala direta: troca de linha antes de o servidor encerrar a antiga, e percebe quando a rede morreu sem avisar
+  let ws = null, dead = false, q = [], visto = 0, nasceu = 0, falhas = 0, indo = false, vt = 0; const aberta = () => ws?.readyState === 1, volta = ms => { clearTimeout(vt); if (!dead) vt = setTimeout(start, ms); };
+  const start = async () => {
+    if (dead || indo) return; indo = true; try {
+      if (!T) await emDia(); const r = await manda(LIVE + "/api/realtime-ticket", { method: "POST", prazo: 8000, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; if (!ticket) throw Error("sala");
+      const n = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket);
+      n.addEventListener("open", () => { if (dead) return n.close(); const a = ws; ws = n; nasceu = visto = Date.now(); falhas = 0; q.splice(0).forEach(m => n.send(m)); if (a && a !== n) try { a.close(); } catch {} on({ type: "pronta" }); });
+      n.addEventListener("message", e => { if (n === ws) visto = Date.now(); if (e.data === "pong") return; let m; try { m = JSON.parse(e.data); } catch { return; } on(m); });
+      n.addEventListener("close", () => { if (ws === n) { ws = null; volta(250); } else if (!ws) volta(Math.min(15000, 900 * 2 ** Math.min(4, falhas++))); });
+    } catch { volta(Math.min(20000, 1500 * 2 ** Math.min(4, falhas++))); } finally { indo = false; }
+  }; start();
+  const bate = setInterval(() => { if (dead || !aberta()) return; if (Date.now() - visto > 24000) { const a = ws; ws = null; try { a.close(); } catch {} return volta(50); } if (Date.now() - nasceu > 27e4) return start(); try { ws.send("ping"); } catch {} }, 10000), rede = () => { if (!dead && !aberta()) volta(50); }; addEventListener("online", rede); document.addEventListener("visibilitychange", rede);
+  return { aberta, send(m, soAgora) { const t = JSON.stringify(m); if (aberta() && Date.now() - nasceu < 295000) { ws.send(t); return true; } if (!soAgora && q.length < 60) q.push(t); if (!ws) volta(50); return false; }, close() { dead = true; clearTimeout(vt); clearInterval(bate); removeEventListener("online", rede); document.removeEventListener("visibilitychange", rede); ws?.close(); } };
 }
 
 // ---------- notificações no celular ----------

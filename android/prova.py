@@ -76,6 +76,13 @@ if os.path.exists("menor/Looply.apk") and instalado("menor/Looply.apk"):
     pg.js("document.querySelector('#novo [data-n=i]').click()"); time.sleep(2); foto("12b-baixando"); achou = toca("Update", "Atualizar", "Install", "Instalar", "UPDATE", espera=60); foto("12c-instalador"); fim = time.time() + 60
     while time.time() < fim and numero() == de: time.sleep(2)
     time.sleep(3); foto("12d-instalado"); ok("atualiza por dentro do aplicativo", achou and numero() not in ("", de), f"{de} -> {numero()}")
+# som de uma chamada: microfone ligado e a voz do outro tocando, por onde ela sai?
+VOLTA = """(async()=>{const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}}),a=new RTCPeerConnection(),b=new RTCPeerConnection();a.onicecandidate=e=>e.candidate&&b.addIceCandidate(e.candidate);b.onicecandidate=e=>e.candidate&&a.addIceCandidate(e.candidate);s.getTracks().forEach(t=>a.addTrack(t,s));b.ontrack=e=>{const x=document.createElement('audio');x.autoplay=true;document.body.append(x);x.srcObject=new MediaStream([e.track]);x.play();window.__x=x};await a.setLocalDescription(await a.createOffer());await b.setRemoteDescription(a.localDescription);await b.setLocalDescription(await b.createAnswer());await a.setRemoteDescription(b.localDescription);window.__p=[a,b,s];await new Promise(r=>setTimeout(r,5000));return JSON.stringify([a.connectionState,__x.paused,+__x.currentTime.toFixed(1),s.getAudioTracks()[0].muted])})()"""
+def som(nome, avisa):
+    for x in ("RECORD_AUDIO", "CAMERA", "POST_NOTIFICATIONS"): sh(f"pm grant {P} android.permission.{x}")
+    if avisa: pg.js(f"(LooplyApp.postMessage(JSON.stringify({json.dumps(avisa)})),1)"); time.sleep(1)
+    r = pg.js(VOLTA); d = [l.strip()[:200] for l in sh("dumpsys audio").splitlines() if re.search(r"ommunicationDevice|ommunication device|ommunication route|mode owner|mMode|actual mode|requested mode", l)]
+    diz("som", nome, r); [diz("   ", l) for l in d[:14]]; diz("    tocando:", [l.strip()[:230] for l in sh("dumpsys audio").splitlines() if "state:started" in l and "AudioPlaybackConfiguration" in l][-3:]); return r, " ".join(d)
 # aplicativos antigos de verdade: recebem o aviso e o botão abre o Chrome
 diz("chrome", sh("pm list packages com.android.chrome").strip())
 for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
@@ -84,9 +91,12 @@ for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
     pg = abre_app()
     # os 3.x abrem a cópia de dentro do APK; depois de entrar na conta, a tela deles registra o sw.js, como aqui
     if v.startswith("3.") and pg.ws: diz("página de dentro do APK", v, pg.js("location.href")); pg.js("navigator.serviceWorker.register('sw.js',{scope:'./'}).then(r=>!!r)"); time.sleep(8); pg = Pagina(); pg.liga()
+    if v == "4.2.10" and pg.ws: som("aplicativo 4.2.10", {"t": "ligacao", "on": True, "nome": "Prova", "video": False}); pg.js("(__p.forEach(x=>x.close?x.close():x.getTracks().forEach(t=>t.stop())),1)"); pg.js("(LooplyApp.postMessage(JSON.stringify({t:'ligacao',on:false})),1)"); continue
     tem = pg.espera("!!document.querySelector('#novo [data-n=a]')", 40) if pg.ws else False; time.sleep(1); foto(f"13-antigo-{v[:5]}"); diz("aviso no aplicativo", v, bool(tem) if pg.ws else "sem depurador"); (ok("aviso no aplicativo " + v[:5], tem) if pg.ws else None)
     toca("Abrir link", espera=25); time.sleep(6); foto(f"13b-chrome-{v[:5]}"); diz("abriu", v, topo())
 r = sp.run(["adb", "install", "-r", "Looply.apk"], capture_output=True, text=True); ok("instala por cima", "Success" in r.stdout or not os.path.isdir("velhos")); pg = abre_app(); ok("aplicativo novo abre na entrada", pg.espera("!!document.querySelector('#auth form')", 40)); ok("sem aviso no aplicativo em dia", not pg.js("!!document.querySelector('#novo')")); foto("14-novo")
+r, d = som("aplicativo novo, chamada", {"t": "ligacao", "on": True, "nome": "Prova", "video": False}); ok("a voz do outro toca", bool(r) and '"connected"' in r and ",false," in r, r); ok("a voz sai pelo alto-falante", "speaker" in d.lower(), d[:500])
+pg.js("(LooplyApp.postMessage(JSON.stringify({t:'ligacao',on:false})),LooplyApp.postMessage(JSON.stringify({t:'voz',on:true})),1)"); time.sleep(3); diz("    jogo:", [l.strip()[:160] for l in sh("dumpsys audio").splitlines() if "ommunicationDevice" in l][:4]); pg.js("(__p.forEach(x=>x.close?x.close():x.getTracks().forEach(t=>t.stop())),1)"); pg.js("(LooplyApp.postMessage(JSON.stringify({t:'voz',on:false})),1)"); time.sleep(2); diz("    depois:", [l.strip()[:160] for l in sh("dumpsys audio").splitlines() if re.search(r"ommunicationDevice|actual mode|mMode", l)][:5])
 if os.environ.get("RAPIDA") == "true": diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)
 sh(f"am force-stop {P}"); sp.run(["adb", "uninstall", P], capture_output=True)
 # instala o aplicativo antigo e o novo por cima, como no celular de quem já usa

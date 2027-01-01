@@ -1,0 +1,41 @@
+// Voz nos jogos: quem liga o microfone é ouvido por todo mundo que está na sala, mesmo por quem está com o dele desligado.
+import { S, h, ic, toast, buzz } from "./core.js"; import { nativo } from "./api.js"; import { tocador, MIC, ICE, semFolga } from "./som.js";
+export function voz(w, conv, muda = () => {}) {
+  const me = S.me.id, P = new Map(), G = new Map(); let loc = null, ligando = false, vivo = true, pnt = null, dito = false; const manda = x => w.send({ type: "broadcast", event: "ttt", payload: { type: "voz", ...x } }), precisa = u => Boolean(loc || G.get(u)?.mic), faixa = () => loc?.getAudioTracks()[0] || null;
+  const tira = u => { const p = P.get(u); if (!p) return; P.delete(u); clearTimeout(p.t); p.pc.onconnectionstatechange = null; p.pc.close(); p.som.fim(); if (![...P.values()].some(x => x.rel)) { pnt?.fecha(); pnt = null; } };
+  // sem caminho direto entre os dois aparelhos, a voz passa pelo servidor do Looply
+  const ponte = async (u, avisa = true) => { const p = P.get(u) || novo(u); if (p.rel) return; p.rel = true; if (avisa) manda({ a: "ponte", to: u }); const m = await import("./ponte.js"); if (!vivo || !P.get(u)?.rel || pnt) return; pnt = m.abre({ conv, id: conv, eu: me, som: () => loc, loc: () => loc, video: () => null, chega: x => { const q = P.get(x); if (q?.rel) q.ok = true; }, quadro: (x, b) => b.close(), aceita: x => Boolean(P.get(x)?.rel), falhou: () => { for (const [x, q] of P) if (q.rel) tira(x); } }); };
+  const novo = u => {
+    tira(u); const pc = new RTCPeerConnection({ iceServers: ICE(), bundlePolicy: "max-bundle" }), p = { pc, som: tocador(), f: [], c: [], ok: false, em: Date.now() }; P.set(u, p);
+    pc.ontrack = e => { p.som.faixa(e.track); semFolga(pc); };
+    pc.onicecandidate = e => { if (!e.candidate) return; p.c.push(e.candidate.toJSON()); p.ct ||= setTimeout(() => { p.ct = 0; if (P.get(u) === p) manda({ a: "c", to: u, c: p.c.splice(0) }); }, 60); };
+    pc.onconnectionstatechange = () => { if (P.get(u) !== p) return; const s = pc.connectionState; if (s === "connected") { p.ok = true; clearTimeout(p.t); if (p.rel) { p.rel = false; if (![...P.values()].some(x => x.rel)) { pnt?.fecha(); pnt = null; } } } else if (s === "failed") p.ok ? (tira(u), arruma()) : ponte(u); else if (s === "disconnected") p.t = setTimeout(() => P.get(u) === p && pc.connectionState !== "connected" && (tira(u), arruma()), 5000); };
+    p.t = setTimeout(() => P.get(u) === p && !p.ok && ponte(u), 7000); return p;
+  };
+  const poe = p => { const t = p.pc.getTransceivers()[0]; if (!t) return; if (t.direction !== "sendrecv") t.direction = "sendrecv"; return t.sender.replaceTrack(faixa()); };
+  const oferta = async u => { const p = novo(u); p.pc.addTransceiver("audio", { direction: "sendrecv" }); await poe(p); await p.pc.setLocalDescription(await p.pc.createOffer()); manda({ a: "s", to: u, d: p.pc.localDescription.toJSON() }); };
+  const escoa = async p => { for (const c of p.f.splice(0)) await p.pc.addIceCandidate(c).catch(() => {}); };
+  // uma ligação por par, sempre começada pelo mesmo lado: ninguém liga em cima do outro
+  const arruma = () => { if (!vivo) return; for (const [u, x] of G) { if (Date.now() - x.em > 65000) { V.saiu(u); continue; } const p = P.get(u); if (!precisa(u)) { if (p) tira(u); continue; } if (p) continue; if (me < u) oferta(u).catch(e => console.warn(e)); else if (!(Date.now() - x.pedi < 2500)) { x.pedi = Date.now(); manda({ a: "quero", to: u }); } } };
+  const t1 = setInterval(arruma, 2000), t2 = setInterval(() => manda({ a: "oi", mic: Boolean(loc) }), 20000), t3 = setInterval(() => { for (const [u, p] of P) { const r = p.pc.getReceivers?.()[0], n = p.rel ? pnt?.nivel(u) || 0 : r?.getSynchronizationSources?.()[0]?.audioLevel || 0; const g = G.get(u); if (g) g.fala = g.mic && n > .02; } document.querySelectorAll(".jogo [data-u]").forEach(e => e.classList.toggle("fala", Boolean(G.get(e.dataset.u)?.fala))); }, 300);
+  const V = {
+    get on() { return Boolean(loc); }, mic: u => Boolean(G.get(u)?.mic),
+    async troca() {
+      if (ligando) return; if (loc) { const l = loc; loc = null; for (const p of P.values()) poe(p)?.catch(() => {}); l.getTracks().forEach(t => t.stop()); nativo("voz", { on: false }); manda({ a: "oi", mic: false }); buzz(6); muda(); setTimeout(arruma, 300); return; }
+      if ((await import("./ligacao.js")).inCall()) return toast("Já em chamada", "phone_fill"); ligando = true; try { const l = await navigator.mediaDevices.getUserMedia({ audio: MIC }); if (!vivo) return l.getTracks().forEach(t => t.stop()); loc = l; nativo("voz", { on: true }); for (const p of P.values()) await poe(p)?.catch(() => {}); manda({ a: "oi", mic: true }); arruma(); buzz(10); muda(); } catch { toast("Libere o microfone", "mic_slash"); } finally { ligando = false; }
+    },
+    oi() { manda({ a: "oi", mic: Boolean(loc), novo: !dito }); dito = true; },
+    saiu(u) { if (G.delete(u)) { tira(u); muda(); } },
+    async ouve(u, m) {
+      if (!vivo || u === me || m.to && m.to !== me) return; const g = G.get(u) || { mic: false }; if (m.a === "tchau") return V.saiu(u); G.set(u, g); g.em = Date.now();
+      if (m.a === "oi" || m.a === "aqui") { const mudou = g.mic !== Boolean(m.mic); g.mic = Boolean(m.mic); if (m.novo) tira(u); if (m.a === "oi") manda({ a: "aqui", to: u, mic: Boolean(loc) }); arruma(); if (mudou) muda(); }
+      else if (m.a === "quero") { if (me < u && !P.get(u)?.ok && !(Date.now() - P.get(u)?.em < 6000)) await oferta(u); }
+      else if (m.a === "ponte") { await ponte(u, false); }
+      else if (m.a === "c") { const p = P.get(u); if (p) for (const c of m.c || []) p.pc.remoteDescription ? await p.pc.addIceCandidate(c).catch(() => {}) : p.f.push(c); }
+      else if (m.a === "s" && m.d?.type === "offer") { const p = novo(u); await p.pc.setRemoteDescription(m.d); await poe(p); await escoa(p); await p.pc.setLocalDescription(await p.pc.createAnswer()); manda({ a: "s", to: u, d: p.pc.localDescription.toJSON() }); }
+      else if (m.a === "s" && m.d?.type === "answer") { const p = P.get(u); if (p?.pc.signalingState === "have-local-offer") { await p.pc.setRemoteDescription(m.d); await escoa(p); } }
+    },
+    fim() { if (!vivo) return; manda({ a: "tchau" }); vivo = false; for (const t of [t1, t2, t3]) clearInterval(t); for (const u of [...P.keys()]) tira(u); if (loc) { loc.getTracks().forEach(t => t.stop()); loc = null; nativo("voz", { on: false }); } }
+  }; return V;
+}
+export const botaoVoz = V => h`<button class="round glass ${V?.on ? "go" : ""}" data-a="voz" aria-label="${V?.on ? "Desligar o microfone" : "Ligar o microfone"}">${ic(V?.on ? "mic_fill" : "mic_slash")}</button>`;
