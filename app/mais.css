@@ -52,3 +52,4 @@
 @media (min-width:900px){.screen>.fill>.scroll>*{max-width:680px;margin-left:auto;margin-right:auto}.cp{display:block}.wn-h{width:100%}.screen>.scroll>.search{margin-left:auto;margin-right:auto;width:min(680px,calc(100% - 32px));max-width:none}}
 #mini{touch-action:none}
 .aj-b [disabled]{opacity:.32}
+.selo b{font:400 1.35rem/1 var(--font)}.selo.sm b{font-size:1.15rem}.selo.xs b{font-size:.85rem}
