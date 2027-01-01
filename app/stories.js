@@ -79,6 +79,8 @@ view("stories", (el, { id, i: inicio, arquivo }, ctx) => {
   const voa = e => { for (let i = 0; i < 9; i++) { const x = document.createElement("span"); x.className = "st-v"; x.textContent = e; x.style.left = 12 + Math.random() * 76 + "%"; el.append(x); x.animate([{ transform: "translateY(0) scale(.5)", opacity: 0 }, { opacity: 1, offset: .15 }, { transform: `translateY(-${55 + Math.random() * 35}vh) scale(${1 + Math.random()}) rotate(${(Math.random() - .5) * 60}deg)`, opacity: 0 }], { duration: 1300 + Math.random() * 900, delay: i * 60, easing: "ease-out", fill: "both" }).finished.finally(() => x.remove()); } buzz(14); };
 
   // ---------- dedos: segurar pausa, tocar avança, arrastar muda de pessoa ou fecha ----------
+  // tocar num botão da barra não tira o foco de onde ele estava: sem isto a barra mudava de forma no meio do toque e o botão não recebia o clique
+  el.addEventListener("mousedown", e => { if (e.target.closest(".st-r button,.st-e button")) e.preventDefault(); });
   let d = null; el.addEventListener("pointerdown", e => { if (e.target.closest("button,form,a,.st-e")) return; segura = true; d = { x: e.clientX, y: e.clientY, t: Date.now(), ci: e.target.closest(".ci")?.dataset.id }; el.setPointerCapture(e.pointerId); const q = d; setTimeout(() => { if (d === q && segura) el.classList.add("bare"); }, 260); });
   el.addEventListener("pointermove", e => { if (!d) return; const y = e.clientY - d.y; if (y > 12 && Math.abs(e.clientX - d.x) < y || d.puxa) { d.puxa = true; el.style.transform = `translateY(${Math.max(0, y)}px) scale(${1 - Math.min(.2, Math.max(0, y) / 1600)})`; el.style.borderRadius = "34px"; } });
   el.addEventListener("pointerup", e => {

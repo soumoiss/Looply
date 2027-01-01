@@ -183,9 +183,10 @@ export function menu(from, items, o = {}) {
   return open(l);
 }
 // ---------- alerta ----------
-export const ask = ({ title, text = "", ok = "OK", red = false, input = null, cancel = "Cancelar", type = "text", value = "" }) => new Promise(done => {
+// vazio: deixa salvar sem nada escrito (apagar uma legenda, um apelido)
+export const ask = ({ title, text = "", ok = "OK", red = false, input = null, cancel = "Cancelar", type = "text", value = "", vazio = false }) => new Promise(done => {
   const wrap = node(`<div class="veil alert-veil"><form class="alert glass solid" role="alertdialog"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ""}${input !== null ? `<input class="field" type="${type}" placeholder="${esc(input)}" value="${esc(value)}" autocomplete="off">` : ""}<div>${cancel ? `<button type="button">${esc(cancel)}</button>` : ""}<button class="b ${red ? "red" : ""}">${esc(ok)}</button></div></form></div>`), l = { kind: "alert", el: wrap }; let out = null;
-  l.hide = () => { wrap.remove(); done(out); }; $("form", wrap).addEventListener("submit", e => { e.preventDefault(); out = input !== null ? $("input", wrap).value.trim() : true; if (input !== null && !out) return; close(l); }); $("button[type=button]", wrap)?.addEventListener("click", () => close(l)); $("#over").append(wrap); open(l);
+  l.hide = () => { wrap.remove(); done(out); }; $("form", wrap).addEventListener("submit", e => { e.preventDefault(); out = input !== null ? $("input", wrap).value.trim() : true; if (input !== null && !out && !vazio) { out = null; const i = $("input", wrap); i.focus(); buzz([10, 40, 10]); if (!calm) i.animate([0, -7, 6, -4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 }); return; } close(l); }); $("button[type=button]", wrap)?.addEventListener("click", () => close(l)); $("#over").append(wrap); open(l);
   if (!calm) $(".alert", wrap).animate([{ transform: "scale(1.15)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: EASE }); $("input", wrap)?.focus();
 });
 // ---------- avisos ----------
