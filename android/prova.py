@@ -66,6 +66,29 @@ while time.time() < fim:
     if c and float(c[0]) < 6: break
     time.sleep(5)
 diz("carga do emulador", sh("cat /proc/loadavg").strip())
+# atualizar por dentro: o mesmo aplicativo com número menor baixa o publicado e o Android instala por cima
+def numero(): return (re.findall(r"versionName=([\d.]+)", sh(f"dumpsys package {P}")) or [""])[0]
+def instalado(f): sp.run(["adb", "uninstall", P], capture_output=True); r = sp.run(["adb", "install", f], capture_output=True, text=True); return "Success" in r.stdout
+def abre_app(): sh(f"monkey -p {P} -c android.intent.category.LAUNCHER 1"); time.sleep(10); p = Pagina(); p.liga(); return p
+sh("locksettings set-disabled true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); sh("svc wifi enable; svc data enable"); time.sleep(5)
+if os.path.exists("menor/Looply.apk") and instalado("menor/Looply.apk"):
+    de = numero(); sh(f"appops set {P} REQUEST_INSTALL_PACKAGES allow"); pg = abre_app(); ok("aviso para atualizar", pg.espera("!!document.querySelector('#novo .nv-i')", 40)); time.sleep(2); foto("12-atualize")
+    pg.js("document.querySelector('#novo [data-n=i]').click()"); time.sleep(2); foto("12b-baixando"); achou = toca("Update", "Atualizar", "Install", "Instalar", "UPDATE", espera=60); foto("12c-instalador"); fim = time.time() + 60
+    while time.time() < fim and numero() == de: time.sleep(2)
+    time.sleep(3); foto("12d-instalado"); ok("atualiza por dentro do aplicativo", achou and numero() not in ("", de), f"{de} -> {numero()}")
+# aplicativos antigos de verdade: recebem o aviso e o botão abre o Chrome
+diz("chrome", sh("pm list packages com.android.chrome").strip())
+for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
+    if not instalado(f"velhos/{v}/" + os.listdir(f"velhos/{v}")[0]): diz("não instalou", v); continue
+    sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS")
+    pg = abre_app()
+    # os 3.x abrem a cópia de dentro do APK; depois de entrar na conta, a tela deles registra o sw.js, como aqui
+    if v.startswith("3.") and pg.ws: diz("página de dentro do APK", v, pg.js("location.href")); pg.js("navigator.serviceWorker.register('sw.js',{scope:'./'}).then(r=>!!r)"); time.sleep(8); pg = Pagina(); pg.liga()
+    tem = pg.espera("!!document.querySelector('#novo [data-n=a]')", 40) if pg.ws else False; time.sleep(1); foto(f"13-antigo-{v[:5]}"); diz("aviso no aplicativo", v, bool(tem) if pg.ws else "sem depurador"); (ok("aviso no aplicativo " + v[:5], tem) if pg.ws else None)
+    toca("Abrir link", espera=25); time.sleep(6); foto(f"13b-chrome-{v[:5]}"); diz("abriu", v, topo())
+r = sp.run(["adb", "install", "-r", "Looply.apk"], capture_output=True, text=True); ok("instala por cima", "Success" in r.stdout or not os.path.isdir("velhos")); pg = abre_app(); ok("aplicativo novo abre na entrada", pg.espera("!!document.querySelector('#auth form')", 40)); ok("sem aviso no aplicativo em dia", not pg.js("!!document.querySelector('#novo')")); foto("14-novo")
+if os.environ.get("RAPIDA") == "true": diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)
+sh(f"am force-stop {P}"); sp.run(["adb", "uninstall", P], capture_output=True)
 # instala o aplicativo antigo e o novo por cima, como no celular de quem já usa
 antigo = [f for f in os.listdir("antes")] if os.path.isdir("antes") else []
 if antigo: diz("antigo", sp.run(["adb", "install", f"antes/{antigo[0]}"], capture_output=True, text=True).stdout[-80:])
@@ -133,22 +156,5 @@ sh("cmd statusbar expand-notifications"); time.sleep(3); foto("9-avisos"); sh("c
 sh(f"appops set {P} USE_FULL_SCREEN_INTENT allow"); manda(40, "call", "Chamada de vídeo", "Sofia Mar está ligando", f"--es callerName 'Sofia Mar · Sábado' --es callMode video --es actorId {ROSTO}0"); time.sleep(4); foto("10-chamada-aviso"); ok("chamada com o aplicativo fechado", "looply_calls_v3" in sh("dumpsys notification --noredact"))
 # celular bloqueado e apagado: a ligação acende a tela e toca por cima do bloqueio
 sh("cmd notification cancel_all"); sh(f"am kill {P}"); sh("locksettings set-disabled false"); sh("input keyevent KEYCODE_SLEEP"); time.sleep(3); manda(41, "call", "Chamada de voz", "Theo Lins está ligando", f"--es callerName 'Theo Lins' --es callMode audio --es actorId {ROSTO}1"); time.sleep(6); foto("11-chamada-bloqueado"); ok("ligação acende o celular bloqueado", any("IncomingCallActivity" in t for t in topo()), topo()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1)
-# atualizar por dentro: o mesmo aplicativo com número menor baixa o publicado e o Android instala por cima
-def numero(): return (re.findall(r"versionName=([\d.]+)", sh(f"dumpsys package {P}")) or [""])[0]
-def instalado(f): sp.run(["adb", "uninstall", P], capture_output=True); r = sp.run(["adb", "install", f], capture_output=True, text=True); return "Success" in r.stdout
-def abre_app(): sh(f"monkey -p {P} -c android.intent.category.LAUNCHER 1"); time.sleep(9); p = Pagina(); p.liga(); return p
-sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; locksettings set-disabled true"); time.sleep(2)
-if os.path.exists("menor/Looply.apk") and instalado("menor/Looply.apk"):
-    de = numero(); sh(f"appops set {P} REQUEST_INSTALL_PACKAGES allow"); pg = abre_app(); ok("aviso para atualizar", pg.espera("!!document.querySelector('#novo .nv-i')", 40)); time.sleep(2); foto("12-atualize")
-    pg.js("document.querySelector('#novo [data-n=i]').click()"); time.sleep(2); foto("12b-baixando"); achou = toca("Update", "Atualizar", "Install", "Instalar", "UPDATE", espera=60); foto("12c-instalador"); fim = time.time() + 60
-    while time.time() < fim and numero() == de: time.sleep(2)
-    time.sleep(3); foto("12d-instalado"); ok("atualiza por dentro do aplicativo", achou and numero() not in ("", de), f"{de} -> {numero()}")
-# aplicativos antigos de verdade: recebem o aviso e o botão abre o Chrome
-diz("chrome", sh("pm list packages com.android.chrome").strip())
-for v in sorted(os.listdir("velhos")) if os.path.isdir("velhos") else []:
-    if not instalado(f"velhos/{v}/" + os.listdir(f"velhos/{v}")[0]): diz("não instalou", v); continue
-    sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS")
-    pg = abre_app(); tem = pg.espera("!!document.querySelector('#novo [data-n=a]')", 40) if pg.ws else False; time.sleep(1); foto(f"13-antigo-{v[:5]}"); diz("aviso no aplicativo", v, bool(tem) or "sem depurador")
-    toca("Abrir link", espera=25); time.sleep(6); foto(f"13b-chrome-{v[:5]}"); diz("abriu", v, topo())
 log = sh("logcat -d -v brief AndroidRuntime:E *:S"); ok("nenhuma queda", "FATAL EXCEPTION" not in log or P not in log, log[-900:])
 diz("erros da página", pg.erros[:10]); diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)
