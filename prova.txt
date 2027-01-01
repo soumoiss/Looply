@@ -1,0 +1,55 @@
+carga do emulador 8.31 4.83 1.87 1/2382 4118
+antigo Performing Streamed Install
+Success
+
+ok    atualiza por cima do aplicativo antigo Performing Streamed Install
+Success
+
+ok    página ligada 
+ok    tela de entrada 
+ok    logomarca girando 
+ok    gira mesmo com as animações do aparelho desligadas True
+ok    margens da tela 
+ok    servidor responde 
+ok    recusa senha errada @ ou senha não conferem
+pedidos neon-js@0.7.0-beta?bundle 19ms 200, neon-js@0.7.0-beta/es2022/neon-js.bundle.mjs 38ms 200, auth/get-session 1631ms 200, rest/v1/rpc/v60_username_available 200ms 401, auth/sign-in/email 368ms 401, auth/token/anonymous 110ms 200, rest/v1/rpc/v60_login_alias 1260ms 200, rest/v1/rpc/v48_record_failed_login 206ms 200 ['Failed to load resource: the server responded with a status of 401 () https://ep-fancy-smoke-b7d6t1s6.apirest.c-13.us-east-1.aws.neon.tech/neondb/rest/v1/rpc/v60_username_available', 'Failed to load resource: the server responded with a status of 401 () https://ep-fancy-smoke-b7d6t1s6.neonauth.c-13.us-east-1.aws.neon.tech/neondb/auth/sign-in/email', "Blocked call to navigator.vibrate because user hasn't tapped on the frame or any embedded frame yet: https://www.chromestatus.com/feature/5644273861001216. https://soumoiss.github.io/Looply/a/6f788a9be9/core.js"]
+ok    sem internet mostra o botão página
+ok    volta sozinho com a internet 
+permissões {'t': 'estado', 'avisos': False, 'tela': True, 'bateria': False}
+ok    página ligada de novo 
+ok    a entrada continua guardada {'t': 'entra', 'u': 'prova', 'p': 'segredo de prova'}
+ok    o cofre está cifrado 
+ok    sair apaga a entrada {'t': 'entra', 'u': '', 'p': ''}
+ok    compartilhar abre a janela ['topResumedActivity=ActivityRecord{fa39632 u0 com.looply.app/com.soumoiss.looply.Compartilhar t12}']
+ok    o Looply não abre inteiro 
+ok    fechar volta para o outro aplicativo ['topResumedActivity=ActivityRecord{435743f u0 com.android.settings/.homepage.SettingsHomepageActivity t11}']
+ícone antes com.looply.app/com.soumoiss.looply.MainActivity
+ok    ícone trocado na tela inicial com.looply.app/com.soumoiss.looply.Icone_grafite
+ok    abre pelo ícone novo ['topResumedActivity=ActivityRecord{9b9a87c u0 com.looply.app/com.soumoiss.looply.Icone_grafite t13}']
+ok    volta ao ícone original com.looply.app/com.soumoiss.looply.MainActivity
+
+usuário 0 Starting: Intent { cmp=com.looply.app/com.soumoiss.looply.IncomingCallActivity (has extras) }
+Status: ok
+LaunchState: WARM
+Activity: com.looply.app/com.soumoiss.looply.IncomingCallActivity
+TotalTime: 1741
+WaitTime: 1742
+Complete
+
+['topResumedActivity=ActivityRecord{c5a19fe u0 com.looply.app/com.soumoiss.looply.IncomingCallActivity t15}']
+ok    tela de chamada 
+textos []
+não achei ('Recusar',) []
+ok    recusar fecha ['topResumedActivity=ActivityRecord{bf26b5 u0 com.looply.app/com.soumoiss.looply.MainActivity t14}']
+ok    notificação de message 
+ok    notificação de letter 
+ok    notificação de story 
+ok    notificação de dedication 
+ok    notificação de game 
+ok    notificação de follow 
+ok    notificação de like 
+ok    chamada com o aplicativo fechado 
+ok    ligação acende o celular bloqueado ['topResumedActivity=ActivityRecord{28056ef u0 com.looply.app/com.soumoiss.looply.IncomingCallActivity t16}']
+ok    nenhuma queda 
+erros da página []
+falhas: []
