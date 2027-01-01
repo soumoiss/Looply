@@ -1,6 +1,7 @@
 // Conversa com o servidor: mesmos endereços e regras do Looply. No ambiente de teste, um simulador responde.
 import { createClient, SupabaseAuthAdapter } from "./servidor.js";
 import { S, setSigner, uid, wait, avisaTelas, setPonte, link } from "./core.js";
+import { cota, setNivel, setFora, somaBytes, somaCf, leva, devolve, cabe, copia, guarda as guardaCopia, esquece, euSou } from "./cota.js";
 const T = window.LooplyTeste, HOST = "ep-fancy-smoke-b7d6t1s6", REGION = "c-13.us-east-1.aws.neon.tech";
 export const DATA = `https://${HOST}.apirest.${REGION}/neondb/rest/v1`, FILES = `https://br-round-fog-b7pseu7j-looplystorage.compute.${REGION}`, LIVE = "https://looply-original-realtime-staging.s0upoetamoiss.workers.dev", PUSH = "https://looply-android-push.s0upoetamoiss.workers.dev";
 const AUTH = `https://${HOST}.neonauth.${REGION}/neondb/auth`;
@@ -9,11 +10,14 @@ export const client = createClient({ auth: { url: AUTH, adapter: SupabaseAuthAda
 // ---------- sessão: o crachá vence a cada poucos minutos e é trocado antes disso ----------
 let token = null, vence = 0, trocando = null;
 const validade = t => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000 || 0; } catch { return 0; } };
-export async function session() { const { data, error } = await client.auth.getSession(); const s = data?.session || null; if (!s && error && ![401, 403, 404].includes(Number(error.status))) throw Object.assign(Error("network"), { status: error.status }); token = s?.access_token || null; vence = token && !T ? validade(token) : 0; return s; }
+// um "não há sessão" passageiro não tira ninguém da conta: quem já entrou só sai se o servidor repetir
+const sessao = async () => { const { data, error } = await client.auth.getSession(), s = data?.session || null; if (!s && error && ![401, 403, 404].includes(Number(error.status))) throw Object.assign(Error("network"), { status: error.status }); return s; };
+export async function session() { let s = await sessao(); if (!s && !T && (token || euSou())) { await wait(1100); s = await sessao(); } if (s) { setFora(false); if (!T && s.user?.id) euSou(s.user.id); } token = s?.access_token || null; vence = token && !T ? validade(token) : 0; return s; }
 export const bearer = () => token;
 const renova = () => trocando ||= session().finally(() => { trocando = null; });
 const emDia = () => token && vence && vence - Date.now() < 40000 ? renova().catch(() => {}) : null;
-export const encerra = async () => { try { await desliga(); } catch {} token = null; vence = 0; marcas = null; limpaEnderecos(); await client.auth.signOut(); };
+// sair por vontade própria apaga tudo; se foi só a sessão que venceu, a entrada guardada continua e a pessoa volta sozinha
+export const encerra = async (porVontade = true) => { try { await desliga(); } catch {} token = null; vence = 0; marcas = null; if (porVontade) { limpaEnderecos(); esquece(); nativo("saiu"); if (!T) navigator.credentials?.preventSilentAccess?.().catch(() => {}); } await client.auth.signOut(); };
 
 // ---------- pedidos ----------
 let pausaAte = 0;
@@ -21,14 +25,24 @@ const fail = async r => { const b = await r.json().catch(() => ({})); if (r.stat
 async function manda(url, o, repete) { try { return await fetch(url, { cache: "no-store", ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(o.prazo || 30000) } : {}), ...o }); } catch (e) { if (repete) { await wait(650); return manda(url, o, false); } throw Object.assign(Error("network"), { causa: e }); } }
 // antes de entrar, um crachá de visitante: só serve para conferir convite, @ livre e anotar senha errada para a administração
 let visita = null; const visitante = async () => { if (!visita || visita.expires_at * 1000 - Date.now() < 60000) { const r = await manda(AUTH + "/token/anonymous", { method: "GET" }, true); if (!r.ok) throw await fail(r); visita = await r.json(); } return visita.token; };
-export async function call(path, { method = "GET", body, prefer, le } = {}) {
-  await emDia(); const deFora = !token && !T && /^rpc\/(v60_(username_available|login_alias|invite_info)|v48_record_failed_login)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined }, method === "GET" || le);
+// o que cada tela leu por último fica no aparelho: vale quando o servidor não responde e, na economia, no lugar de baixar tudo de novo
+const NAO_GUARDA = /^rpc\/(v60_(pulse|username_available|login_alias|invite_info)|v3_call_signal|v63_|v37_|v41_|v48_|v67_|v26_gartic|v13_unlock|v27_letter_unlock|v64_adm|v12_admin|v28_)/, CONVERSA = /^(chat_|conversation|community_letters|scheduled_letters|rpc\/(v60_(rooms|unread)|v27_|v38_|v42_|v43_|v44_|v65_))/;
+let escrevi = 0; const falta = e => e.message === "network" || e.status === 402 || e.status >= 500, chave = (p, m, b, le) => T || !(m === "GET" || le) || NAO_GUARDA.test(p) ? "" : euSou() + "|" + p.replace(/\d{4}-\d\d-\d\dT[\d.]+(?:%3A|:)[\d.]+(?:%3A|:)[\d.]+Z/g, d => Math.abs(Date.now() - Date.parse(decodeURIComponent(d))) < 3e5 ? "agora" : d) + (b ? "|" + JSON.stringify(b) : "");
+const vale = (p, t) => { const n = cota.nivel, d = Date.now() - t; if (n < 2 || S.admin || t < escrevi) return false; return !cabe() || d < (CONVERSA.test(p) ? n > 3 ? 6e4 : 0 : [0, 0, 6e5, 216e5, 864e5, 864e5][n]); };
+export async function call(path, o = {}) {
+  const k = chave(path, o.method || "GET", o.body, o.le), x = k && (cota.nivel > 1 || cota.fora || Date.now() < pausaAte) ? await copia(k) : null; if (x && (vale(path, x.t) || Date.now() < pausaAte)) return x.v;
+  try { const v = await pede(path, o); if (k) guardaCopia(k, v); return v; }
+  catch (e) { const c = k && falta(e) ? x || await copia(k) : null; if (!c) throw e; if (e.status === 402 || e.message === "network") setFora(true); return c.v; }
+}
+let tentou = 0; async function pede(path, { method = "GET", body, prefer, le, fica } = {}) {
+  await emDia(); if (!token && !T && S.me) { if (Date.now() - tentou > 8000) { tentou = Date.now(); await renova().catch(() => {}); } if (!token) throw Error("network"); }
+  const deFora = !token && !T && /^rpc\/(v60_(username_available|login_alias|invite_info)|v48_record_failed_login)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined, ...(fica ? { keepalive: true } : {}) }, method === "GET" || le);
   let r = await vai(); if (r.status === 401 && token && !T) { await renova(); if (token) r = await vai(); }
-  if (!r.ok) throw await fail(r); return r.status === 204 ? null : r.json();
+  if (!r.ok) throw await fail(r); setFora(false); if (r.status === 204) { somaBytes(400); return null; } const t = await r.text(); somaBytes((Number(r.headers.get("content-length")) || t.length) + 500); return t ? JSON.parse(t) : null;
 }
 const qs = q => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) p.append(k, v); return p.toString(); };
 // Só leitura: pode repetir se a rede falhar e não avisa ninguém.
-const LEITURA = /^(v3_self|v63_call_(lista|entrada|ativas|presenca)|v63_push_|v64_adm_|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|unread_letters|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id|admin_audit|admin_week)|mark_conversations_delivered|looply_maintenance_status)/;
+const LEITURA = /^(v3_self|v63_call_(lista|entrada|ativas|presenca)|v63_push_|v64_adm_|v65_(jogo_ver|jogos)|v66_ligados|v67_(aqui|adm_presenca|adm_uso|adm_lixo|lembra)|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|unread_letters|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id|admin_audit|admin_week)|mark_conversations_delivered|looply_maintenance_status)/;
 export const rpc = async (n, a = {}) => { const le = LEITURA.test(n) || n === "v26_gartic_action" && /^(state|tick)$/.test(a.p_action) || /_actions?$/.test(n) && /(_list|^stats)$/.test(a.p_action || ""), r = await call("rpc/" + n, { method: "POST", body: a, le }); if (!le) escreveu(n, a, r); return r; };
 // o que vem junto (fotos, reações, participantes) é sempre lista, mesmo quando o servidor manda um só ou nenhum
 const listas = (r, sel) => { const ks = [...String(sel || "").matchAll(/([a-z_]+)(?:![a-z_]+)?\(/g)].map(m => m[1]); if (!ks.length) return r; const f = x => { if (Array.isArray(x)) return x.forEach(f); if (x && typeof x === "object") for (const k of ks) if (k in x) { if (!Array.isArray(x[k])) x[k] = x[k] ? [x[k]] : []; x[k].forEach(f); } }; f(r); return r; };
@@ -45,18 +59,18 @@ export const list = v => `in.(${v.map(x => `"${x}"`).join(",")})`;
 const store = async (action, bucket, path, body, extra) => { await emDia(); const envio = action === "upload" || action === "upload-url", vai = () => manda(`${FILES}/storage/${action}`, { method: action === "upload" ? "PUT" : "POST", prazo: action === "upload" ? 18e4 : 45000, headers: { authorization: "Bearer " + token, "content-type": envio ? body.type || "application/octet-stream" : "application/json", "x-looply-bucket": bucket, "x-looply-path": path, ...(body?.size ? { "x-looply-size": String(body.size) } : {}) }, body: action === "upload" ? body : JSON.stringify(action === "upload-url" ? {} : { expiresIn: 1800, ...extra }) }, !envio && action !== "remove"); let r = await vai(); if (r.status === 401 && token && !T) { await renova(); r = await vai(); } if (!r.ok) throw await fail(r); return r; };
 export async function upload(bucket, path, blob) {
   if (blob.type.includes(";")) blob = new Blob([blob], { type: blob.type.split(";")[0] }); const { uploadUrl } = await (await store("upload-url", bucket, path, blob)).json();
-  for (let i = 0; ; i++) { try { const r = await manda(uploadUrl, { method: "PUT", prazo: 6e5, headers: { "content-type": blob.type }, body: blob }); if (r.ok) return path; if (r.status < 500 || i) break; } catch (e) { if (i || !navigator.onLine) break; } await wait(900); }
-  if (blob.size > 25e6 || T) throw Error("envio"); await store("upload", bucket, path, blob); return path;
+  for (let i = 0; ; i++) { try { const r = await manda(uploadUrl, { method: "PUT", prazo: 6e5, headers: { "content-type": blob.type }, body: blob }); if (r.ok) { somaBytes(blob.size); return path; } if (r.status < 500 || i) break; } catch (e) { if (i || !navigator.onLine) break; } await wait(900); }
+  if (blob.size > 25e6 || T) throw Error("envio"); await store("upload", bucket, path, blob); somaBytes(blob.size); return path;
 }
-export const removeFile = (b, p) => store("remove", b, p).catch(() => {});
+export const removeFile = (b, p) => store("remove", b, p).catch(() => {}); export const apagaArquivo = (b, p) => store("remove", b, p).then(() => true, e => e.status === 404);
 // os arquivos saem antes da linha que os usa: depois dela o serviço já não sabe de quem eram, recusa, e eles ficariam ocupando espaço para sempre
 export const limpaArquivos = (b, l) => Promise.race([Promise.all(l.map(p => removeFile(b, p))), wait(6000)]);
 const endereco = async (b, p) => { const g = ends[b + "|" + p]; return g && g[1] > Date.now() ? g[0] : (await assina(b, p)).u; };
 export const readFile = async (b, p) => { if (!T) { const u = await endereco(b, p); for (const x of [perto(u), FILES + "/storage/pipe?u=" + encodeURIComponent(u)]) { const r = await fetch(x).catch(() => null); if (r?.ok) return r.blob(); } } return (await store("read", b, p)).blob(); };
 // Fotos e vídeos passam por uma entrega guardada: cada arquivo sai do armazenamento do banco uma vez só, e a cota gratuita de lá não acaba.
 // Se a entrega falhar, o aplicativo usa o endereço direto por alguns minutos.
-const PERTO = "https://looply-arquivos.s0upoetamoiss.workers.dev"; let longe = 0, vendo = null;
-const perto = (u, pasta = "") => Date.now() < longe ? u : u.replace(/^https:\/\/[^/]+/, PERTO + pasta), caiu = () => { vendo ||= fetch(PERTO + "/", { cache: "no-store" }).then(r => r.ok).catch(() => false).then(ok => { if (!ok) longe = Date.now() + 3e5; }).finally(() => setTimeout(() => { vendo = null; }, 2e4)); };
+const PERTO = "https://looply-arquivos.s0upoetamoiss.workers.dev"; let longe = 0, vendo = null, direto = 0;
+const perto = (u, pasta = "") => { if (Date.now() < longe && cota.nivel < 1 && direto < 6e7) { direto += 4e5; somaBytes(4e5); return u; } somaCf(); return u.replace(/^https:\/\/[^/]+/, PERTO + pasta); }, caiu = () => { vendo ||= fetch(PERTO + "/", { cache: "no-store" }).then(r => r.ok).catch(() => false).then(ok => { if (!ok) longe = Date.now() + 3e5; }).finally(() => setTimeout(() => { vendo = null; }, 2e4)); };
 // O arquivo inteiro, para desenhar, salvar ou reenviar. Aceita "balde|caminho", endereço local ou de fora.
 export const arquivo = async m => { if (!m.includes("|") || /^(blob|fora|aqui)\|/.test(m)) return (await fetch(m.includes("|") ? await link(m) : m)).blob(); const [b, ...p] = m.split("#")[0].split("|"); return readFile(b, p.join("|")); };
 const aqui = new Map(); export const linkAqui = m => { if (!aqui.has(m)) aqui.set(m, arquivo(m).then(b => URL.createObjectURL(b)).catch(e => { aqui.delete(m); throw e; })); return aqui.get(m); };
@@ -105,11 +119,11 @@ let mexeu = Date.now(), emUso = () => false; export const setEmUso = f => { emUs
 export const ativo = () => Boolean(T) || emUso() || Date.now() > pausaAte && document.visibilityState === "visible" && Date.now() - mexeu < 6e5;
 for (const e of ["pointerdown", "keydown", "touchstart", "wheel"]) addEventListener(e, () => { const parado = Date.now() - mexeu > 6e5; mexeu = Date.now(); if (parado) acorda(); }, { passive: true, capture: true });
 // De qual assunto trata cada gravação: a tela certa recarrega na hora e os outros aparelhos ficam sabendo.
-const ASSUNTO = [[/^v(3_call_signal_send|63_call_envia)/, "liga"], [/^(v25_ttt|v26_gartic)/, "jogos"], [/^send_story_reply/, "chat"], [/^(chat_|conversation|group_covers|mark_conversation|v4_create_conversation|v36_|v38_|v39_|v41_|v42_|v43_|v44_|v46_|v10_|v52_)/, "chat"], [/^(stor|v5_create_story|v5_attach_story|v5_add_story|record_story)/, "agora"], [/^(post|comment|v5_create_post|v5_attach_post|v4_create_selected|v13_set|v11_set_follow)/, "feed"], [/^(community_letters|letter_|looply_letter|scheduled_|archived_|v24_|v29_|v23_mark_community|v26_hide_sent|v60_schedule|looply_register)/, "cartas"], [/^(community_gallery|gallery_|archive_media|set_gallery|v8_|v3_cleanup|v60_gallery)/, "galeria"], [/^(music_|v6_|v7_)/, "musica"], [/^notifications/, "avisos"], [/^v11_edit_profile/, "feed"], [/./, "geral"]];
+const ASSUNTO = [[/^v(3_call_signal_send|63_call_envia)/, "liga"], [/^(v25_ttt|v26_gartic|v65_)/, "jogos"], [/^send_story_reply/, "chat"], [/^(chat_|conversation|group_covers|mark_conversation|v4_create_conversation|v36_|v38_|v39_|v41_|v42_|v43_|v44_|v46_|v10_|v52_)/, "chat"], [/^(stor|v5_create_story|v5_attach_story|v5_add_story|record_story)/, "agora"], [/^(post|comment|v5_create_post|v5_attach_post|v4_create_selected|v13_set|v11_set_follow)/, "feed"], [/^(community_letters|letter_|looply_letter|scheduled_|archived_|v24_|v29_|v23_mark_community|v26_hide_sent|v60_schedule|looply_register)/, "cartas"], [/^(community_gallery|gallery_|archive_media|set_gallery|v8_|v3_cleanup|v60_gallery)/, "galeria"], [/^(music_|v6_|v7_|v66_)/, "musica"], [/^v67_(chamada|adm_)/, "adm"], [/^notifications/, "avisos"], [/^v11_edit_profile/, "feed"], [/./, "geral"]];
 const tocados = new Set(); let lt = 0, membros = () => null; export const setMembros = f => { membros = f; };
 const sala = x => { const v = x?.conversation_id || x?.p_conversation_id || (Array.isArray(x?.p_conversation_ids) && x.p_conversation_ids.length === 1 ? x.p_conversation_ids[0] : ""); return String(v || "").replace(/^eq\./, ""); };
 function escreveu(n, a, r) {
-  if (T) return; const g = ASSUNTO.find(x => x[0].test(n))[1], c = sala(a) || sala(r); tocados.add(g); if (/^v11_edit_profile|^v8_|^v5_create_story/.test(n)) tocados.add("galeria"); clearTimeout(lt); lt = setTimeout(() => refaz(), 90);
+  escrevi = Date.now(); if (T) return; const g = ASSUNTO.find(x => x[0].test(n))[1], c = sala(a) || sala(r) || (/^v65_/.test(n) && r?.c) || ""; tocados.add(g); if (/^v11_edit_profile|^v8_|^v5_create_story/.test(n)) tocados.add("galeria"); clearTimeout(lt); lt = setTimeout(() => refaz(), 90);
   conta({ g: [...(g === "chat" || g === "jogos" || g === "liga" ? [g] : [g, "avisos"])], c }); alerta(n, a, r);
 }
 // se algo pedir atualização sem parar, as telas esperam: o servidor nunca recebe pedidos em série
@@ -121,11 +135,12 @@ let marcas = null, pulsando = null, denovo = false, pt = 0; const ouvem = new Se
 // Um pedido pequeno diz o que mudou para esta pessoa; só isso é recarregado.
 export function pulso() {
   if (!S.me || !token) return Promise.resolve(null); if (pulsando) { denovo = true; return pulsando; }
-  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(e => { if (e.status === 401 || e.code === "PGRST301" || e.message === "login_required") dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
+  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(async e => { if (e.message === "login_required" || (e.status === 401 || e.code === "PGRST301") && !await session().catch(() => true)) dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
 }
 const jaja = ms => { clearTimeout(pt); pt = setTimeout(() => ativo() && pulso(), ms); };
 function acorda() { if (T || !S.me) return; liga(); pulso(); }
-let ultimoTic = 0; if (!T) setInterval(() => { if (!S.me || !ativo()) return; const ms = linha.ok ? 45000 : 5000; if (Date.now() - ultimoTic < ms - 400) return; ultimoTic = Date.now(); liga(); pulso(); }, 2500);
+// com a linha direta ligada, as novidades chegam por ela: a conferência de segurança é espaçada, e na economia mais ainda
+const RITMO = [18e4, 24e4, 6e5, 12e5, 18e5, 18e5]; let ultimoTic = 0; if (!T) setInterval(() => { if (!S.me || !ativo()) return; const ms = linha.ok ? RITMO[cota.nivel] : [5000, 15000, 30000, 9e4, 3e5, 3e5][cota.nivel]; if (Date.now() - ultimoTic < ms - 400) return; ultimoTic = Date.now(); liga(); pulso(); }, 2500);
 document.addEventListener("visibilitychange", () => { if (T || !S.me) return; if (document.visibilityState === "visible") { mexeu = Date.now(); acorda(); } else setTimeout(() => { if (document.visibilityState === "hidden" && !emUso()) corta(); }, 6e4); });
 addEventListener("online", () => acorda());
 
@@ -151,15 +166,15 @@ export const digitando = async c => { const n = Date.now(), d = linha.ok ? [...(
 export const digito = (c, on) => { const to = membros(c); if (linha.ok && to) { try { linha.ws.send(JSON.stringify({ type: "typing", c, on, to })); return Promise.resolve(); } catch {} } return rpc("v41_chat_typing_update", { p_conversation_id: c, p_typing: on }); };
 // Sala aberta: na conversa, só interessa a chamada; nos jogos, cada traço passa direto entre os aparelhos.
 export const ponteWs = async (conv, id) => { await emDia(); const r = await fetch(LIVE + "/api/ponte-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: conv, call_id: id }) }), { ticket } = await r.json(); if (!ticket) throw Error("ponte"); const ws = new WebSocket(LIVE.replace("https", "wss") + "/api/ponte?conversation_id=" + conv + "&call_id=" + id, "looply.ticket." + ticket); ws.binaryType = "arraybuffer"; return ws; };
-export function room(id, on, jogo) {
-  if (!T && !jogo) { const f = m => m.c === id && m.g?.includes("liga") && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
+export function room(id, on, jogo, assunto = "liga") {
+  if (!T && !jogo) { const f = m => m.c === id && m.g?.includes(assunto) && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
   let ws = null, dead = false, q = []; const start = async () => { try { if (!T) await emDia(); const r = await fetch(LIVE + "/api/realtime-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; ws = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket); ws.addEventListener("open", () => q.splice(0).forEach(m => ws.send(m))); ws.addEventListener("message", e => { try { on(JSON.parse(e.data)); } catch {} }); ws.addEventListener("close", () => { if (!dead) setTimeout(start, 1500); }); } catch { if (!dead) setTimeout(start, 4000); } }; start(); return { send(m) { const t = JSON.stringify(m); ws?.readyState === 1 ? ws.send(t) : q.push(t); }, close() { dead = true; ws?.close(); } };
 }
 
 // ---------- notificações no celular ----------
 export const avisaJa = () => bate("/activity-drain", {});
-const bate = async (rota, corpo, keepalive) => { if (T || !token) return; try { await fetch(PUSH + rota, { method: "POST", cache: "no-store", credentials: "omit", keepalive: Boolean(keepalive), headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(corpo || {}) }); } catch {} };
-const AVISA = /^(posts|comments|post_likes|comment_likes|stories|story_likes|community_letters|music_dedications|music_comments|music_page_comments|music_track_comments|admin_music_track_comments|community_gallery_media|gallery_media_people|v\d+_.*(create|publish|attach|reaction|share|mention|scheduled|schedule|admin_action|final_actions)|send_story_reply|record_story|v60_signup)/;
+const bate = async (rota, corpo, keepalive) => { if (T || !token) return; somaCf(); try { await fetch(PUSH + rota, { method: "POST", cache: "no-store", credentials: "omit", keepalive: Boolean(keepalive), headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(corpo || {}) }); } catch {} };
+const AVISA = /^(posts|comments|post_likes|comment_likes|stories|story_likes|community_letters|music_dedications|music_comments|music_page_comments|music_track_comments|admin_music_track_comments|community_gallery_media|gallery_media_people|v\d+_.*(create|publish|attach|reaction|share|mention|scheduled|schedule|admin_action|final_actions)|send_story_reply|record_story|v60_signup|v65_jogo)/;
 let dt = 0, pendente = false; const drena = k => { clearTimeout(dt); dt = 0; if (!pendente) return; pendente = false; bate("/activity-drain", {}, k); };
 function alerta(n, a, r) {
   if (n === "chat_messages" && r?.id) { const id = r.id; setTimeout(() => bate("/chat-notify", { messageId: id }), 700); return; } // dá tempo de a foto ou figurinha ser ligada à mensagem
@@ -167,7 +182,7 @@ function alerta(n, a, r) {
   if (n === "v63_call_envia") { if (a.p_payload?.type === "ring") bate("/call-ring", { conversationId: a.p_conversation_id }); return; }
   if (!AVISA.test(n)) return; pendente = true; if (!dt) dt = setTimeout(drena, 4000);
 }
-if (!T) { document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && drena(true)); addEventListener("pagehide", () => drena(true)); setInterval(() => { if (S.me && ativo()) { pendente = true; drena(); } }, 18e4); }
+if (!T) { document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && drena(true)); addEventListener("pagehide", () => drena(true)); let volta = 0; setInterval(() => { if (S.me && ativo() && ++volta % [1, 2, 4, 8, 16, 16][cota.nivel] === 0) { pendente = true; drena(); } }, 18e4); }
 // Este aparelho recebe notificações da conta que está usando o aplicativo agora.
 let aparelho = null, ligado = ""; async function registra(tentativa = 0) { const f = aparelho; if (T || !f?.token || !f.deviceId || !S.me || !token) return; const k = f.deviceId + f.token + S.me.id; if (k === ligado) return; try { if (await call("rpc/v16_register_android_fcm_token", { method: "POST", body: { p_device_id: f.deviceId, p_fcm_token: f.token } }) !== true) throw Error("aparelho"); ligado = k; } catch (e) { if (tentativa < 5) setTimeout(() => registra(tentativa + 1), 1500 * 2 ** tentativa); } }
 async function desliga() { corta(); if (T || !token) return; let w = ""; try { w = (localStorage.getItem("looply.avisos") || "").split("|").slice(1).join("|"); localStorage.removeItem("looply.avisos"); } catch {} if (w) await Promise.race([call("rpc/v63_push_sai", { method: "POST", body: { p_endpoint: w } }).catch(() => {}), wait(1500)]); if (!aparelho?.deviceId) return; await Promise.race([call("rpc/v16_unregister_android_fcm_token", { method: "POST", body: { p_device_id: aparelho.deviceId } }).catch(() => {}), wait(1500)]); ligado = ""; }
@@ -175,11 +190,19 @@ if (!T) { addEventListener("looply:android-fcm-token", e => { aparelho = e.detai
 // recados para o aplicativo Android (no site, nada acontece)
 export const nativo = (t, o = {}) => { try { window.LooplyApp?.postMessage(JSON.stringify({ t, ...o })); } catch {} };
 if (!T) addEventListener("looply:push", () => { mexeu = Date.now(); pulso(); });
-export const comecou = () => { mexeu = Date.now(); nativo("entrou"); if (window.__looplyNativeFcmToken) aparelho = window.__looplyNativeFcmToken; registra(); liga(); return pulso(); };
+// está aqui agora (ou acabou de sair) e quanto este aparelho baixou; a resposta diz o nível de economia
+const quem = (() => { const u = navigator.userAgent; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android [\d.]+; ([^;)]+?)(?: Build|[;)])/.exec(u)?.[1].replace(/^K$/, "Android") || (/Windows/.test(u) ? "Windows" : /Mac OS/.test(u) ? "Mac" : /CrOS/.test(u) ? "Chromebook" : /Linux/.test(u) ? "Linux" : "Navegador"); })(); let modelo = quem; navigator.userAgentData?.getHighEntropyValues?.(["model"]).then(x => { if (x.model) modelo = x.model; }).catch(() => {});
+export const noAparelho = /Looply\/\d/.test(navigator.userAgent); let eraFora = null;
+// pergunta ao aplicativo do celular e espera a resposta
+export const pergunta = (t, r, ms = 4000) => new Promise(ok => { const a = window.LooplyApp; if (!a?.addEventListener) { nativo(t); return ok(null); } const fim = m => { a.removeEventListener("message", f); clearTimeout(x); ok(m); }, f = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === r) fim(m); }, x = setTimeout(() => fim(null), ms); a.addEventListener("message", f); nativo(t); });
+export async function presente(fora = false) { if (!S.me || !token && !T || fora && eraFora) return; eraFora = fora; const m = leva(); try { const r = await call("rpc/v67_aqui", { method: "POST", le: true, fica: fora, body: { ...m, p_ap: modelo, p_app: noAparelho, p_fora: fora } }); if (!fora) setNivel(r?.nivel); } catch { devolve(m); } }
+// no aplicativo do celular a entrada não vence: uma vez por dia o prazo é renovado
+const lembra = async () => { if (T || !noAparelho || !(await pergunta("entrou", "entrada"))?.longa) return; const d = new Date().toDateString(); try { if (localStorage.getItem("looply.lembra") === d) return; if (await rpc("v67_lembra") === true) localStorage.setItem("looply.lembra", d); } catch {} };
+export const comecou = () => { mexeu = Date.now(); if (!T && noAparelho) lembra(); else nativo("entrou"); if (window.__looplyNativeFcmToken) aparelho = window.__looplyNativeFcmToken; registra(); liga(); return pulso(); };
 
 // ---------- contas ----------
 const erroDe = e => Object.assign(Error(e?.message || "conta"), { status: e?.status, code: e?.code });
-export const trocaSenha = async (atual, nova) => { const r = await client.auth.changePassword({ currentPassword: atual, newPassword: nova }); if (r?.error || !r) throw erroDe(r?.error); };
+export const trocaSenha = async (atual, nova) => { const r = await client.auth.changePassword({ currentPassword: atual, newPassword: nova }); if (r?.error || !r) throw erroDe(r?.error); if (!T && noAparelho) nativo("guarda", { p: nova }); };
 export const trocaSenhaDe = async (id, nova) => { const r = await client.auth.admin.setUserPassword({ userId: T ? id : await rpc("v60_admin_neon_id", { p_profile_id: id }), newPassword: nova }); if (r?.error || !r) throw erroDe(r?.error); };
 export async function criaConta({ code, username, password, name }) { // por convite
   if (T) return rpc("v60_signup", { p_code: code, p_username: username, p_password: password, p_name: name }); const u = username.trim().toLowerCase(); if (!await rpc("v60_username_available", { p_username: u })) throw Error("username_taken"); if (password.length < 8) throw Error("password_short");

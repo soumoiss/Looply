@@ -83,15 +83,18 @@ BEGIN
   SELECT * INTO g FROM public.looply_partidas WHERE id = p_id FOR UPDATE; IF g.id IS NULL OR eu IS NULL OR NOT public.v3_is_conversation_member(g.conversation_id) THEN RAISE EXCEPTION 'game_unavailable' USING ERRCODE = '42501'; END IF; l := public.v65_gente(g.tipo);
   IF p_acao = 'entra' THEN IF g.status <> 'aberta' OR eu = ANY (g.jogadores) THEN RETURN public.v65_visto(g, eu); END IF; IF pg_catalog.cardinality(g.jogadores) >= l[2] THEN RAISE EXCEPTION 'game_full' USING ERRCODE = '22023'; END IF; g.jogadores := g.jogadores || eu; IF l[2] = 2 THEN g := public.v65_inicia(g); END IF;
   ELSIF NOT eu = ANY (g.jogadores) THEN RAISE EXCEPTION 'not_playing' USING ERRCODE = '42501';
-  ELSIF p_acao = 'sai' THEN g.jogadores := pg_catalog.array_remove(g.jogadores, eu);
-    IF g.status = 'aberta' THEN IF pg_catalog.cardinality(g.jogadores) = 0 THEN g.status := 'cancelada'; ELSIF g.criador = eu THEN g.criador := g.jogadores[1]; END IF;
-    ELSIF g.status = 'ativa' THEN IF pg_catalog.cardinality(g.jogadores) < 2 THEN g.status := 'fim'; g.vencedor := g.jogadores[1]; g.vez := NULL; g.estado := g.estado || pg_catalog.jsonb_build_object('desistiu', eu); g.placar := g.placar || pg_catalog.jsonb_build_object(g.vencedor::text, coalesce((g.placar->>(g.vencedor::text))::integer, 0) + 1);
-      ELSE IF g.vez = eu THEN g.vez := g.jogadores[1]; END IF; IF g.segredo ? 'maos' THEN g.segredo := pg_catalog.jsonb_set(g.segredo, '{monte}', (g.segredo->'monte') || coalesce(g.segredo->'maos'->(eu::text), '[]')); g.segredo := g.segredo #- ARRAY['maos', eu::text]; END IF; END IF; END IF;
+  ELSIF p_acao = 'sai' THEN r := pg_catalog.array_remove(g.jogadores, eu);
+    IF g.status = 'aberta' THEN g.jogadores := r; IF pg_catalog.cardinality(g.jogadores) = 0 THEN g.status := 'cancelada'; ELSIF g.criador = eu THEN g.criador := g.jogadores[1]; END IF;
+    ELSIF g.status = 'ativa' THEN IF pg_catalog.cardinality(r) < 2 THEN g.status := 'fim'; g.vencedor := r[1]; g.vez := NULL; g.estado := g.estado || pg_catalog.jsonb_build_object('desistiu', eu); g.placar := g.placar || pg_catalog.jsonb_build_object(g.vencedor::text, coalesce((g.placar->>(g.vencedor::text))::integer, 0) + 1);
+      ELSE IF g.vez = eu THEN g.vez := public.v65_seguinte(g.jogadores, eu, 1); END IF; g.jogadores := r; IF g.segredo ? 'maos' THEN g.segredo := pg_catalog.jsonb_set(g.segredo, '{monte}', (g.segredo->'monte') || coalesce(g.segredo->'maos'->(eu::text), '[]')); g.segredo := g.segredo #- ARRAY['maos', eu::text]; END IF; END IF; END IF;
   ELSIF p_acao = 'comeca' THEN IF g.status <> 'aberta' THEN RETURN public.v65_visto(g, eu); END IF; IF pg_catalog.cardinality(g.jogadores) < l[1] THEN RAISE EXCEPTION 'need_players' USING ERRCODE = '22023'; END IF; g := public.v65_inicia(g);
   ELSIF p_acao = 'denovo' THEN IF g.status <> 'fim' THEN RETURN public.v65_visto(g, eu); END IF;
-    -- quem desistiu de uma partida em dupla volta para a seguinte
-    IF pg_catalog.cardinality(g.jogadores) < l[1] THEN SELECT pg_catalog.array_agg(user_id ORDER BY user_id) INTO r FROM public.conversation_participants WHERE conversation_id = g.conversation_id; IF pg_catalog.cardinality(r) = 2 THEN g.jogadores := r; ELSE g.status := 'aberta'; g.estado := '{}'; g.segredo := '{}'; g.vez := NULL; END IF; END IF;
-    IF g.status = 'fim' THEN g := public.v65_inicia(g); END IF;
+    -- em grupo, quem desistiu sai da mesa e ela reabre
+    IF g.estado ? 'desistiu' AND (SELECT kind FROM public.conversations WHERE id = g.conversation_id) <> 'direct' THEN g.jogadores := pg_catalog.array_remove(g.jogadores, (g.estado->>'desistiu')::uuid); g.status := 'aberta'; g.estado := '{}'; g.segredo := '{}'; g.vez := NULL; g.vencedor := NULL;
+    ELSE g := public.v65_inicia(g); END IF;
+  -- alguém sumiu no meio da partida em grupo: depois de um minuto e meio, passa a vez
+  ELSIF p_acao = 'pula' THEN IF g.status <> 'ativa' OR g.vez IS NULL OR g.vez = eu OR pg_catalog.cardinality(g.jogadores) < 3 OR g.updated_at > pg_catalog.now() - interval '85 seconds' THEN RETURN public.v65_visto(g, eu); END IF;
+    g.estado := g.estado || pg_catalog.jsonb_build_object('fez', pg_catalog.jsonb_build_object('q', g.vez, 'a', 'passa')) || CASE WHEN g.tipo = 'cores' THEN '{"comprou":false}'::jsonb ELSE '{}' END; g.vez := public.v65_seguinte(g.jogadores, g.vez, CASE WHEN g.tipo = 'cores' THEN (g.estado->>'sentido')::integer ELSE 1 END);
   ELSIF p_acao = 'opcoes' THEN IF g.status <> 'aberta' OR g.criador <> eu OR pg_catalog.length(coalesce(p_opcoes, '{}')::text) > 2000 THEN RETURN public.v65_visto(g, eu); END IF; g.opcoes := g.opcoes || (coalesce(p_opcoes, '{}') - 'rodada');
   ELSE RAISE EXCEPTION 'invalid_action' USING ERRCODE = '22023'; END IF;
   g.ultimo := eu; g.versao := g.versao + 1;
@@ -140,7 +143,7 @@ BEGIN
     pa := (g.estado->'pontas'->>0)::integer; pb := (g.estado->'pontas'->>1)::integer;
     IF p_acao = 'joga' THEN peca := mao->p_i; IF peca IS NULL THEN RETURN public.v65_visto(g, eu) || '{"recusado":true}'; END IF; a := (peca->>0)::integer; b := (peca->>1)::integer;
       IF pa IS NULL THEN IF g.estado->>'saida' IS NOT NULL AND (a <> b OR a <> (g.estado->>'saida')::integer) THEN RETURN public.v65_visto(g, eu) || '{"recusado":true}'; END IF; g.estado := g.estado || pg_catalog.jsonb_build_object('mesa', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(a, b)), 'pontas', pg_catalog.jsonb_build_array(a, b));
-      ELSIF p_x = 'e' AND pa IN (a, b) THEN IF b <> pa THEN s := a; a := b; b := s; END IF; g.estado := g.estado || pg_catalog.jsonb_build_object('mesa', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(a, b)) || (g.estado->'mesa'), 'pontas', pg_catalog.jsonb_build_array(a, pb));
+      ELSIF p_x = 'e' AND pa IN (a, b) THEN IF b <> pa THEN s := a; a := b; b := s; END IF; g.estado := g.estado || pg_catalog.jsonb_build_object('mesa', pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(a, b)) || (g.estado->'mesa'), 'pontas', pg_catalog.jsonb_build_array(a, pb), 'e', coalesce((g.estado->>'e')::integer, 0) + 1);
       ELSIF p_x = 'd' AND pb IN (a, b) THEN IF a <> pb THEN s := a; a := b; b := s; END IF; g.estado := g.estado || pg_catalog.jsonb_build_object('mesa', (g.estado->'mesa') || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(a, b)), 'pontas', pg_catalog.jsonb_build_array(pa, b));
       ELSE RETURN public.v65_visto(g, eu) || '{"recusado":true}'; END IF;
       mao := mao - p_i; g.segredo := pg_catalog.jsonb_set(g.segredo, ARRAY['maos', eu::text], mao); g.estado := g.estado || pg_catalog.jsonb_build_object('passes', 0, 'fez', pg_catalog.jsonb_build_object('q', eu, 'a', 'joga', 'l', p_x)); IF pg_catalog.jsonb_array_length(mao) = 0 THEN venc := eu; END IF; g.vez := public.v65_seguinte(g.jogadores, eu, 1);
@@ -219,12 +222,12 @@ DO $m$ DECLARE d text; x text := $x$
   UNION ALL
   SELECT 'partida',md5('pa:'||p.id::text||':'||p.versao::text)::uuid,'game',p.id,p.conversation_id,t.id,t.fcm_token,p.updated_at
     FROM public.looply_partidas p JOIN public.looply_push_alvos t ON t.user_id=p.vez
-   WHERE p.status='ativa' AND p.vez IS DISTINCT FROM p.ultimo AND p.updated_at>now()-interval '20 minutes'
+   WHERE p.status='ativa' AND p.vez IS DISTINCT FROM p.ultimo AND NOT (p.tipo='batalha' AND p.estado->>'fase'='frota') AND p.updated_at>now()-interval '20 minutes'
      AND NOT EXISTS (SELECT 1 FROM public.chat_presence_sessions s WHERE s.user_id=p.vez AND s.last_seen_at>now()-interval '45 seconds')
   UNION ALL
   SELECT 'partida',md5('pc:'||p.id::text||':'||m.user_id::text)::uuid,'game',p.id,p.conversation_id,t.id,t.fcm_token,p.created_at
     FROM public.looply_partidas p JOIN public.conversation_participants m ON m.conversation_id=p.conversation_id AND m.user_id<>p.criador JOIN public.looply_push_alvos t ON t.user_id=m.user_id
-   WHERE p.status='aberta' AND p.created_at>now()-interval '30 minutes' AND NOT m.user_id=ANY(p.jogadores)
+   WHERE (p.status='aberta' AND NOT m.user_id=ANY(p.jogadores) OR p.status='ativa' AND p.tipo IN ('batalha','stop') AND p.ultimo=p.criador AND p.versao=0) AND p.created_at>now()-interval '30 minutes'
 $x$; BEGIN
   d := pg_get_functiondef('public.v63_push_atividade()'::regprocedure);
   IF strpos(d, 'looply_partidas') = 0 THEN d := rtrim(d, E' \n'); d := rtrim(left(d, length(d) - 10), E' \n') || x || '$function$'; EXECUTE d; END IF;
@@ -233,11 +236,23 @@ $x$; BEGIN
     d := replace(d, $q$WHEN e.source='jogo' THEN 'jogos'$q$, $q$WHEN e.source IN ('jogo','partida') THEN 'jogos'$q$);
     d := replace(d, $q$WHEN 'follow' THEN e.resource_id$q$, $q$WHEN 'follow' THEN e.resource_id
       WHEN 'partida' THEN (SELECT coalesce(g.ultimo, g.criador) FROM public.looply_partidas g WHERE g.id=e.resource_id)$q$);
-    d := replace(d, $q$WHEN e.source='activity' THEN (SELECT LEFT(n.preview,160)$q$, $q$WHEN e.source='partida' THEN (SELECT CASE WHEN g.status='aberta' THEN 'Chamou você para jogar ' ELSE 'Sua vez: ' END || public.v65_nome(g.tipo) FROM public.looply_partidas g WHERE g.id=e.resource_id)
+    d := replace(d, $q$ SELECT e.source,e.event_id,e.kind,$q$, $q$ SELECT CASE WHEN e.source='partida' THEN 'jogo' ELSE e.source END,e.event_id,e.kind,$q$);
+    d := replace(d, $q$WHEN e.source='activity' THEN (SELECT LEFT(n.preview,160)$q$, $q$WHEN e.source='partida' THEN (SELECT CASE WHEN g.status='aberta' OR g.tipo='stop' OR g.estado->>'fase'='frota' THEN 'Chamou você para jogar ' ELSE 'Sua vez: ' END || public.v65_nome(g.tipo) FROM public.looply_partidas g WHERE g.id=e.resource_id)
              WHEN e.source='activity' THEN (SELECT LEFT(n.preview,160)$q$);
-    IF (length(d) - length(replace(d, 'looply_partidas', ''))) / 15 < 2 OR strpos(d, '''jogo'',''partida''') = 0 THEN RAISE EXCEPTION 'avisos diferentes'; END IF; EXECUTE d; END IF;
+    IF (length(d) - length(replace(d, 'looply_partidas', ''))) / 15 < 2 OR strpos(d, '''jogo'',''partida''') = 0 OR strpos(d, 'THEN ''jogo'' ELSE e.source') = 0 THEN RAISE EXCEPTION 'avisos diferentes'; END IF; EXECUTE d; END IF;
 END $m$;
 -- o painel do ADM também mostra as partidas novas
 DO $m$ DECLARE d text; BEGIN d := pg_get_functiondef('public.v64_adm_tempo(timestamptz,text[],uuid,integer)'::regprocedure);
   IF strpos(d, 'looply_partidas') = 0 THEN d := replace(d, $q$    UNION ALL (SELECT 'abriu', x.created_at$q$, $q$    UNION ALL (SELECT 'jogo', x.created_at, x.criador, CASE WHEN pg_catalog.cardinality(x.jogadores) = 2 THEN (SELECT y FROM pg_catalog.unnest(x.jogadores) y WHERE y <> x.criador LIMIT 1) END, x.conversation_id, public.v65_nome(x.tipo) FROM public.looply_partidas x WHERE x.created_at < a AND (q IS NULL OR q = ANY (x.jogadores)) AND (p_tipos IS NULL OR 'jogo' = ANY (p_tipos)) ORDER BY x.created_at DESC LIMIT n)
     UNION ALL (SELECT 'abriu', x.created_at$q$); IF strpos(d, 'looply_partidas') = 0 THEN RAISE EXCEPTION 'painel diferente'; END IF; EXECUTE d; END IF; END $m$;
+-- quem está em outra tela fica sabendo na hora que chegou a vez
+DO $m$ DECLARE d text; BEGIN d := pg_get_functiondef('public.v60_pulse()'::regprocedure);
+  IF strpos(d, 'looply_partidas') = 0 THEN d := regexp_replace(d, $q$\('jogos',\s*\(SELECT concat_ws\('\|',$q$, $q$('jogos', (SELECT concat_ws('|', (SELECT concat_ws(',', count(*), sum(x.versao), max(x.updated_at)) FROM public.looply_partidas x WHERE x.conversation_id = ANY (cs)),$q$); IF strpos(d, 'looply_partidas') = 0 THEN RAISE EXCEPTION 'pulso diferente'; END IF; EXECUTE d; END IF; END $m$;
+-- ADM: partidas novas no painel de jogos
+CREATE OR REPLACE FUNCTION public.v65_adm_jogos(p_encerra uuid DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $function$
+BEGIN
+  IF public.looply_legacy_uid() IS DISTINCT FROM public.v60_admin_id() THEN RAISE EXCEPTION 'admin_required' USING ERRCODE = '42501'; END IF;
+  IF p_encerra IS NOT NULL THEN UPDATE public.looply_partidas SET status = 'cancelada', vez = NULL, versao = versao + 1, updated_at = pg_catalog.now() WHERE id = p_encerra AND status IN ('aberta', 'ativa'); END IF;
+  RETURN (SELECT coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', x.id, 'game_type', x.tipo, 'status', x.status, 'created_at', x.created_at, 'em', x.updated_at, 'jogadores', x.jogadores, 'vencedor', x.vencedor) ORDER BY x.updated_at DESC), '[]') FROM (SELECT * FROM public.looply_partidas ORDER BY updated_at DESC LIMIT 60) x);
+END $function$;
+REVOKE ALL ON FUNCTION public.v65_adm_jogos(uuid) FROM PUBLIC; GRANT EXECUTE ON FUNCTION public.v65_adm_jogos(uuid) TO authenticated;

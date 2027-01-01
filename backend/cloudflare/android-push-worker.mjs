@@ -309,7 +309,7 @@ export async function deliverNotifications(env,{
     const limpa=String(item.message_preview||"").replace(/\s+/g," ").trim().slice(0,140);
     const preview=(kind==="message"&&item.source==="chat")||(kind==="comment"&&item.source==="feed-comment")?limpa:
       (kind==="letter"||item.source==="music-dedication")&&limpa?action+": “"+limpa+"”":
-      item.source==="activity"&&limpa?limpa.charAt(0).toUpperCase()+limpa.slice(1):"";
+      (item.source==="activity"||item.source==="jogo")&&limpa?limpa.charAt(0).toUpperCase()+limpa.slice(1):"";
     data.body=String(item.kind)==="admin_broadcast"?
       String(item.message_preview||"Comunicado do Looply").replace(/\s+/g," ").trim().slice(0,120):
       kind==="call"?data.callerName+" está ligando por "+(callMode==="video"?"vídeo":"voz"):

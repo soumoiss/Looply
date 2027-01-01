@@ -1,0 +1,32 @@
+/* Tema com a foto da pessoa no fundo */
+:root[data-foto]{--wall:var(--wp);--raio:26px;--bo:0;--so:0 6px 22px rgba(0,0,0,.1);--vu:82%;--vidro:86%;--ch:color-mix(in srgb,var(--card) var(--vidro),transparent)}
+@media (min-aspect-ratio:1/1){:root[data-foto]{--wall:var(--wl)}}
+:root[data-foto] #app,:root[data-foto] .screen,:root[data-foto] .screen.group,:root[data-foto] .tab.group,:root[data-foto] #auth{background:linear-gradient(transparent 0,transparent 9%,color-mix(in srgb,var(--bg) var(--vu),transparent) 25%,color-mix(in srgb,var(--bg) var(--vu),transparent) 78%,transparent 96%),var(--wall) center/cover no-repeat,var(--bg)}
+:root[data-foto] .screen.camera,:root[data-foto] .screen.story,:root[data-foto] .screen.carta.pn{background:#000}
+:root[data-foto] .tab::after{opacity:0!important}
+:root[data-foto] .bar::before{background:none}
+:root[data-foto] :is(.hj,.cpr,.rows,.search,.lt-p,.lts button,.me-c){background:var(--ch);border:var(--bo);box-shadow:var(--so)}
+:root[data-foto] :is(.hj,.rows,.lt-p,.me-c,.sheet){border-radius:var(--raio)}
+:root[data-foto] .sheet{border-radius:var(--raio) var(--raio) 0 0}
+:root[data-foto] .feed{gap:18px;padding:0 12px}
+:root[data-foto] .pc{background:var(--ch);border:var(--bo);box-shadow:var(--so);border-radius:var(--raio);padding:12px 0 10px;overflow:clip;overflow-clip-margin:6px}
+:root[data-foto] .pc-m{border-radius:0}
+:root[data-foto] .chl{margin:0 12px 14px;padding:6px 0;background:var(--ch);border:var(--bo);box-shadow:var(--so);border-radius:var(--raio)}
+:root[data-foto] :is(.chips .pill,.fls .round.sm,.seg):not(.on){background:var(--ch)}
+:root[data-foto] .seg::before{background:var(--ac)}
+:root[data-foto] .seg .on{color:var(--on)}
+:root[data-foto] .b{border:var(--bo)}
+:root[data-foto][data-modo=claro] .sala{--bb:var(--card)}
+:root[data-foto] .sala{background:var(--wall) center/cover no-repeat,var(--bg2)}
+:root[data-foto] .wall{opacity:.55}
+:root[data-foto] .ringo{background:conic-gradient(from 210deg,var(--ac),var(--ac2),var(--ac))}
+:root[data-foto]{--co:var(--bg)}
+:root[data-foto] :is(.head .big,.wn-h b,.bar-t>span:last-child,.scroll>.sec){filter:drop-shadow(1.5px 0 0 var(--co)) drop-shadow(-1.5px 0 0 var(--co)) drop-shadow(0 1.5px 0 var(--co)) drop-shadow(0 -1.5px 0 var(--co))}
+:root[data-foto] :is(.head,.bar-t) .marca{border-radius:50%;background:radial-gradient(var(--co) 62%,transparent 71%)}
+:root[data-foto]{--vidro:78%;--vu:46%;--bo:1px solid color-mix(in srgb,var(--tx) 9%,transparent)}
+:root[data-foto] :is(.hj,.cpr,.rows,.pc,.chl){-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4)}
+:root[data-foto] .rl-h .big{color:#fff!important;background:none!important;filter:none!important;text-shadow:0 1px 8px rgba(0,0,0,.4)!important;-webkit-text-stroke:0!important}
+:root[data-foto] .rl-h .marca{background:none!important}
+:root[data-foto] :is([data-tab=cartas],[data-tab=musica]) #app{background:linear-gradient(transparent 0,transparent 8%,color-mix(in srgb,var(--bg) var(--vu),transparent) 24%,color-mix(in srgb,var(--bg) max(var(--vu),80%),transparent) 70%,color-mix(in srgb,var(--bg) max(var(--vu),80%),transparent)),var(--wall) center/cover no-repeat,var(--bg)}
+@media (min-width:900px){:root[data-foto] .feed{padding:0}
+:root[data-foto] .pc-m{margin:0 auto}}

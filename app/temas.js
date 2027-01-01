@@ -1,3 +1,4 @@
+if (/[?&]janela=1/.test(location.search)) document.documentElement.classList.add("janela");
 /* Temas, modo claro/escuro e fontes. Tudo no aplicativo lê estas variáveis. */
 (() => {
   "use strict";
@@ -16,23 +17,6 @@
   // tema montado pela pessoa: a foto dela de fundo e a cor tirada da foto, guardadas só neste aparelho
   let de = "", url = ""; const minha = () => { try { const m = JSON.parse(localStorage.getItem("looply.minha") || "null"); if (m?.foto) { if (de !== m.foto) { if (url) URL.revokeObjectURL(url); const b = atob(m.foto.slice(m.foto.indexOf(",") + 1)), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); url = URL.createObjectURL(new Blob([u], { type: /^data:([^;]+)/.exec(m.foto)?.[1] || "image/webp" })); de = m.foto; } T.minha = ["Minha foto", m.ac, m.ac2, m.ac, , `url("${url}")`]; return m; } } catch {} delete T.minha; return null; };
   minha();
-  // mundos: [nome, modo, cores, letra dos textos, letra dos títulos, efeito, ícone]; gerado por arte/mundos.py
-  const MU = {
-    palco: ["Palco", "escuro", {"ac": "#c77bff", "ac2": "#ff7ae6", "on": "#1a0638", "act": "#dcb0ff", "bg": "#1a0b42", "bg2": "#1f0e4e", "card": "#2c1763"}, "jakarta", "audiowide", "luzes", "palco"],
-    rose: ["Rosé", "escuro", {"ac": "#ff4f9a", "ac2": "#ffb3d3", "on": "#20000e", "act": "#ff8dbd", "bg": "#0d0509", "bg2": "#12070c", "card": "#211017"}, "urbanist", "abril", "brilho", "rosa-noite"],
-    lua: ["Lua cheia", "escuro", {"ac": "#f2d58a", "ac2": "#9db9e8", "on": "#1a1606", "act": "#f5dda0", "bg": "#0f1a34", "bg2": "#121f3d", "card": "#1b2b4e"}, "crimson", "special", "vagalumes", "lua"],
-    mar: ["Fundo do mar", "claro", {"ac": "#ff7a59", "ac2": "#ffc53d", "on": "#ffffff", "act": "#c9462a", "bg": "#d9f4fb", "bg2": "#cdeff8", "card": "#ffffff"}, "fredoka", "lilita", "bolhas", "mar"],
-    heroi: ["Quadrinho", "claro", {"ac": "#ff2e4c", "ac2": "#ffd60a", "on": "#ffffff", "act": "#d3112f", "bg": "#eaf8ff", "bg2": "#e2f5ff", "card": "#ffffff"}, "grandstander", "bangers", "estalos", "quadrinho"],
-    cerejeira: ["Cerejeira", "claro", {"ac": "#e8487f", "ac2": "#ff9dbb", "on": "#ffffff", "act": "#c42a62", "bg": "#fff4f7", "bg2": "#ffeff4", "card": "#ffffff"}, "delius", "parisienne", "petalas", "cerejeira"],
-    galaxia: ["Galáxia", "escuro", {"ac": "#8a7bff", "ac2": "#ff8a5c", "on": "#ffffff", "act": "#b5abff", "bg": "#0c0729", "bg2": "#100a33", "card": "#1d1550"}, "exo", "orbitron", "cadentes", "galaxia"],
-    pixel: ["8 bits", "escuro", {"ac": "#37e6a0", "ac2": "#ffd23f", "on": "#04231a", "act": "#5cf0b6", "bg": "#1a1142", "bg2": "#1e144c", "card": "#2b1f66"}, "pixelify", "silkscreen", "pixels", "pixel"],
-    cordel: ["Cordel", "claro", {"ac": "#c5301f", "ac2": "#1d1410", "on": "#fff6e0", "act": "#a8230f", "bg": "#f3e6c8", "bg2": "#efe0bd", "card": "#fbf2dc"}, "zilla", "amatic", "folhas", "cordel"],
-    delta: ["Delta", "claro", {"ac": "#d8352c", "ac2": "#1f9a92", "on": "#ffffff", "act": "#b9251d", "bg": "#fff3df", "bg2": "#ffefd6", "card": "#fffdf8"}, "quicksand", "righteous", "guaras", "delta"],
-    sjoao: ["São João", "escuro", {"ac": "#ffb52e", "ac2": "#ff4d6d", "on": "#2b1600", "act": "#ffc861", "bg": "#1c1c52", "bg2": "#211f5a", "card": "#2f2b70"}, "baloo", "lobster", "fagulhas", "sao-joao"],
-    chuva: ["Chuva", "escuro", {"ac": "#ff9ecb", "ac2": "#8fb7ff", "on": "#2a0a1b", "act": "#ffb6d8", "bg": "#131d36", "bg2": "#17223e", "card": "#223050"}, "cormorant", "italiana", "chuva", "chuva"],
-    jardim: ["Jardim", "claro", {"ac": "#2f8f5a", "ac2": "#ff8fa8", "on": "#ffffff", "act": "#1f7145", "bg": "#f7fbef", "bg2": "#f2f8e6", "card": "#ffffff"}, "nunito", "playwrite", "borboletas", "jardim"],
-    caderno: ["Caderno", "claro", {"ac": "#2f45e8", "ac2": "#ff3b6b", "on": "#ffffff", "act": "#2f45e8", "bg": "#fdfcf6", "bg2": "#f9f7ee", "card": "#ffffff"}, "patrick", "sketch", "rabiscos", "caderno"]
-  };
   // letras: [nome, família, estilo, tamanho como título]; a lista vem de arte/fontes.py
   const F = {
     sistema: ["Sistema", "-apple-system,BlinkMacSystemFont,'Inter L',system-ui,sans-serif", "simples", .9], inter: ["Inter", "'Inter L',sans-serif", "simples"], figtree: ["Figtree", "'Figtree',sans-serif", "simples", 0.94], onest: ["Onest", "'Onest',sans-serif", "simples", 0.94],
@@ -68,19 +52,20 @@
   const contraste = (a, b) => { const x = luz(a), y = luz(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
   const legivel = (cor, fundo, alvo) => { const p = luz(fundo) > .4 ? "#000000" : "#ffffff"; let c = cor; for (let i = 0; i < 14 && contraste(c, fundo) < alvo; i++) c = mix(c, p, .1); return c; };
   const escuroDoSistema = matchMedia("(prefers-color-scheme: dark)");
-  const ler = () => { try { return { tema: "tinta", modo: "auto", fonte: "sistema", titulo: "sketch", tamanho: "normal", ...JSON.parse(localStorage.getItem("looply.aparencia") || "{}") }; } catch { return { tema: "tinta", modo: "auto", fonte: "sistema", titulo: "sketch", tamanho: "normal" }; } };
-  const cores = (chave, escuro) => { if (MU[chave]) { const c = MU[chave][2]; return { ...c, fundo: c.bg, fundo2: c.bg2, carta: c.card }; } const [, ac, ac2, tom] = T[chave] || T.tinta; let a = ac;
+  // tema que não existe mais volta ao Tinta
+  const PADRAO = { tema: "tinta", modo: "auto", fonte: "sistema", titulo: "sketch", tamanho: "normal" }, ler = () => { try { const a = { ...PADRAO, ...JSON.parse(localStorage.getItem("looply.aparencia") || "{}") }; return T[a.tema] || a.tema === "minha" ? a : { ...PADRAO, modo: a.modo, tamanho: a.tamanho }; } catch { return { ...PADRAO }; } };
+  const cores = (chave, escuro) => { const [, ac, ac2, tom] = T[chave] || T.tinta; let a = ac;
     if (chave === "grafite" && escuro) a = "#f2f2f7";
     const fundo = escuro ? (chave === "noite" ? "#000000" : mix("#000000", tom, .07)) : mix("#ffffff", tom, chave === "papel" ? .3 : .012), fundo2 = escuro ? (chave === "noite" ? "#000000" : mix("#0b0b0d", tom, .09)) : mix("#f2f2f7", tom, chave === "papel" ? .3 : .026), carta = escuro ? (chave === "noite" ? "#121214" : mix("#1c1c1f", tom, .1)) : chave === "papel" ? "#fffaf0" : "#ffffff";
     return { ac: a, ac2, on: contraste(a, "#ffffff") >= 2.7 ? "#ffffff" : "#0b0b0d", act: legivel(a, escuro ? carta : "#ffffff", 4.2), fundo, fundo2, carta }; };
   const aplicar = (ap = ler(), guardar = false) => {
-    if (!T[ap.tema] && !MU[ap.tema]) ap.tema = "tinta"; if (!F[ap.fonte]) ap.fonte = "sistema"; if (!F[ap.titulo]) ap.titulo = "sketch"; const mu = MU[ap.tema], t = mu ? [mu[0], "", "", "", mu[1]] : T[ap.tema], fixo = t[4], escuro = fixo ? fixo === "escuro" : ap.modo === "escuro" || (ap.modo === "auto" && escuroDoSistema.matches), c = cores(ap.tema, escuro), r = document.documentElement, s = r.style;
-    r.dataset.modo = escuro ? "escuro" : "claro"; r.dataset.tema = ap.tema; r.toggleAttribute("data-parede", Boolean(t[5] || mu)); mu || ap.tema === "minha" ? r.dataset.mundo = ap.tema : delete r.dataset.mundo; const p = (k, v) => s.setProperty(k, v);
-    p("--ac", c.ac); p("--ac2", c.ac2); p("--on", c.on); p("--act", c.act); p("--bg", c.fundo); p("--bg2", c.fundo2); p("--card", c.carta); if (mu) { s.removeProperty("--wall"); p("--wp", `url("${LUGAR}mundos/${ap.tema}.webp")`); p("--wl", `url("${LUGAR}mundos/${ap.tema}-l.webp")`); for (const n of [1, 2, 3]) p("--f" + n, `url("${LUGAR}mundos/${ap.tema}-f${n}.webp")`); } else { p("--wall", t[5] || "none"); for (const n of ["--wp", "--wl", "--f1", "--f2", "--f3"]) s.removeProperty(n); } p("--font", F[ap.fonte][1]); p("--title", F[ap.titulo][1]); p("--tt", F[ap.titulo][3] || 1);
+    if (!T[ap.tema]) { ap.tema = "tinta"; delete ap.efeito; delete ap.efeitos; ap.fonte = "sistema"; ap.titulo = "sketch"; } if (!F[ap.fonte]) ap.fonte = "sistema"; if (!F[ap.titulo]) ap.titulo = "sketch"; const t = T[ap.tema], fixo = t[4], escuro = fixo ? fixo === "escuro" : ap.modo === "escuro" || (ap.modo === "auto" && escuroDoSistema.matches), c = cores(ap.tema, escuro), r = document.documentElement, s = r.style;
+    r.dataset.modo = escuro ? "escuro" : "claro"; r.dataset.tema = ap.tema; r.toggleAttribute("data-parede", Boolean(t[5])); r.toggleAttribute("data-foto", ap.tema === "minha"); const p = (k, v) => s.setProperty(k, v);
+    p("--ac", c.ac); p("--ac2", c.ac2); p("--on", c.on); p("--act", c.act); p("--bg", c.fundo); p("--bg2", c.fundo2); p("--card", c.carta); p("--wall", t[5] || "none"); p("--font", F[ap.fonte][1]); p("--title", F[ap.titulo][1]); p("--tt", F[ap.titulo][3] || 1);
     r.style.fontSize = { pequeno: "93.75%", normal: "100%", grande: "109.375%", enorme: "118.75%" }[ap.tamanho] || "100%";
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", c.fundo);
     if (guardar) localStorage.setItem("looply.aparencia", JSON.stringify(ap)); dispatchEvent(new Event("looply:tema")); return ap;
   };
   escuroDoSistema.addEventListener("change", () => aplicar());
-  window.Temas = { T, F, MU, minha, LUGAR, ler, aplicar, cores, mix, contraste }; aplicar();
+  window.Temas = { T, F, minha, LUGAR, ler, aplicar, cores, mix, contraste }; aplicar();
 })();
