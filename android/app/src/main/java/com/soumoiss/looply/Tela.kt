@@ -386,15 +386,20 @@ open class Tela : Activity() {
     }
 
     /** O login vale até a pessoa sair da conta: a cada uso, o prazo volta para mais de um ano. */
-    private fun guardarEntrada() {
+    private fun guardarEntrada(): Boolean {
         val c = CookieManager.getInstance()
-        for (p in c.getCookie(CONTAS).orEmpty().split("; ")) if (p.substringBefore("=").endsWith("session_token") && p.substringAfter("=", "").length > 8)
+        var achou = false
+        for (p in c.getCookie(CONTAS).orEmpty().split("; ")) if (p.substringBefore("=").endsWith("session_token") && p.substringAfter("=", "").length > 8) {
+            achou = true
             c.setCookie(CONTAS, "$p; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=None")
+        }
         c.flush()
+        return achou
     }
     private fun esquecerEntrada() {
         CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         Rostos.apaga(this)
+        Cofre.apaga(this)
         runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(this) }
         getSystemService(NotificationManager::class.java).cancelAll()
     }
@@ -420,8 +425,12 @@ open class Tela : Activity() {
         when (m.optString("t")) {
             "recebidos" -> { volta.postMessage((recebidos ?: JSONObject().put("t", "recebidos").put("arquivos", JSONArray())).toString()); recebidos = null }
             // entrou na conta: só agora o Android pergunta sobre as notificações
-            "entrou" -> { if (!janela && Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); aparelho(); guardarEntrada() }
+            "entrou" -> { if (!janela && Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); aparelho()
+                // só quando o prazo no aparelho foi mesmo esticado o servidor estica o dele
+                volta.postMessage(JSONObject().put("t", "entrada").put("longa", guardarEntrada()).toString()) }
             "saiu" -> esquecerEntrada()
+            "guarda" -> Cofre.guarda(this, m.optString("u"), m.optString("p"))
+            "entra" -> volta.postMessage(JSONObject().put("t", "entra").put("u", Cofre.le(this)?.optString("u").orEmpty()).put("p", Cofre.le(this)?.optString("p").orEmpty()).toString())
             "estado" -> volta.postMessage(estado())
             "libera" -> liberar(m.optString("o"))
             // foto de perfil de alguém, para as notificações e as chamadas

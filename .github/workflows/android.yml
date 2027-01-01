@@ -55,7 +55,7 @@ jobs:
           arch: x86_64
           profile: pixel_7
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back virtualscene -camera-front emulated
-          script: timeout 900 python3 android/prova.py || true
+          script: timeout 1250 python3 android/prova.py || true
       - name: Guardar as provas
         if: always()
         run: |

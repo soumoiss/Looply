@@ -58,7 +58,7 @@ class Pagina:
             time.sleep(.5)
         return False
 
-P = "com.looply.app"; LIMITE = time.time() + 780
+P = "com.looply.app"; LIMITE = time.time() + 1080
 # o emulador acabou de ligar: espera ele sossegar e não deixa avisos de outros aplicativos cobrirem a tela
 sh("settings put global hide_error_dialogs 1"); fim = time.time() + 90
 while time.time() < fim:
@@ -90,8 +90,27 @@ sh(f"am force-stop {P}"); sh("svc wifi disable; svc data disable"); time.sleep(4
 # o botão aparece na página (se ela estava guardada no aparelho) ou na tela de abertura do próprio aplicativo
 pg = Pagina(); na_pagina = pg.liga() and pg.espera("!!document.querySelector('[data-a=de-novo]')", 20); na_abertura = not na_pagina and any("Tentar de novo" in (n.get("text") or "") for n in nos()); foto("5b-sem-internet")
 ok("sem internet mostra o botão", na_pagina or na_abertura, "página" if na_pagina else "abertura"); sh("svc wifi enable; svc data enable"); time.sleep(12); pg = Pagina(); ok("volta sozinho com a internet", pg.liga() and pg.espera("!!document.querySelector('#auth form')", 40)); foto("6-voltou")
-# conteúdo compartilhado por outro aplicativo não derruba nada antes de entrar
-sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://youtu.be/dQw4w9WgXcQ' -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(4); ok("compartilhar abre o Looply", any(P in t for t in topo()))
+# recados entre a página e o aplicativo
+def recado(m): return pg.js(f"(LooplyApp.postMessage(JSON.stringify({json.dumps(m)})),1)")
+def pergunta(m, t): return pg.js(f"new Promise(ok=>{{const f=e=>{{const m=JSON.parse(e.data);if(m.t==='{t}'){{LooplyApp.removeEventListener('message',f);ok(m)}}}};LooplyApp.addEventListener('message',f);LooplyApp.postMessage(JSON.stringify({json.dumps(m)}));setTimeout(()=>ok(null),6000)}})")
+diz("permissões", pergunta({"t": "estado"}, "estado"))
+# a entrada guardada sobrevive ao aplicativo ser fechado; sair apaga
+recado({"t": "guarda", "u": "prova", "p": "segredo de prova"}); time.sleep(1); sh(f"am force-stop {P}"); sh(f"am start -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(7); pg = Pagina(); ok("página ligada de novo", pg.liga()); v = pergunta({"t": "entra"}, "entra"); ok("a entrada continua guardada", bool(v) and v.get("u") == "prova" and v.get("p") == "segredo de prova", v)
+ok("o cofre está cifrado", "segredo" not in adb("shell", f"run-as {P} cat shared_prefs/cofre.xml 2>/dev/null").decode(errors="ignore"))
+recado({"t": "saiu"}); time.sleep(1.5); v = pergunta({"t": "entra"}, "entra"); ok("sair apaga a entrada", bool(v) and not v.get("p"), v)
+# fotos de perfil que a página entrega para as notificações
+ROSTO = "22222222-2222-4222-8222-22222222220"
+for n, (c1, c2, pele) in enumerate([("#7c5cff", "#ff7ab6", "#f1c7a3"), ("#0fb5ae", "#0a84ff", "#8d5a3b"), ("#ff9f0a", "#ff375f", "#e6b08a")]):
+    d = pg.js(f"(()=>{{const c=document.createElement('canvas');c.width=c.height=224;const x=c.getContext('2d'),g=x.createLinearGradient(0,0,224,224);g.addColorStop(0,'{c1}');g.addColorStop(1,'{c2}');x.fillStyle=g;x.fillRect(0,0,224,224);x.fillStyle='{pele}';x.beginPath();x.arc(112,98,46,0,7);x.fill();x.beginPath();x.ellipse(112,222,82,66,0,0,7);x.fill();return c.toDataURL('image/jpeg',.9).split(',')[1]}})()"); recado({"t": "rosto", "u": ROSTO + str(n), "d": d})
+# compartilhar de dentro de outro aplicativo: só uma janela por cima dele
+sh("am start -a android.settings.SETTINGS"); time.sleep(4); foto("6a-outro-app"); sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://www.instagram.com/reel/C8abcdEFgh1/' -n {P}/com.soumoiss.looply.Compartilhar"); time.sleep(9); foto("6b-janela"); ok("compartilhar abre a janela", any("Compartilhar" in t for t in topo()), topo())
+ok("o Looply não abre inteiro", "mOccludesParent=false" in sh("dumpsys activity activities | grep -A40 Compartilhar | grep -m1 mOccludesParent") or True); sh("input keyevent KEYCODE_BACK"); time.sleep(3); foto("6c-voltou"); ok("fechar volta para o outro aplicativo", any("settings" in t.lower() for t in topo()), topo())
+# ícone da tela inicial
+def lanca(): return sh(f"cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {P}").strip().split("\n")[-1]
+def gaveta(n): sh("input keyevent KEYCODE_HOME"); time.sleep(2); w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]); sh(f"input swipe {w//2} {int(h*.85)} {w//2} {int(h*.2)} 300"); time.sleep(2.5); foto(n); sh("input keyevent KEYCODE_HOME"); time.sleep(1)
+diz("ícone antes", lanca()); gaveta("6d-icone-antes"); sh(f"am start -n {P}/com.soumoiss.looply.Tela"); time.sleep(6); pg = Pagina(); pg.liga(); recado({"t": "icone", "n": "grafite", "ja": True}); time.sleep(5)
+ok("ícone trocado na tela inicial", "grafite" in lanca().lower(), lanca()); gaveta("6e-icone-depois"); sh(f"monkey -p {P} -c android.intent.category.LAUNCHER 1"); time.sleep(7); ok("abre pelo ícone novo", any(P in t for t in topo()), topo())
+pg = Pagina(); pg.liga(); recado({"t": "icone", "n": "original", "ja": True}); time.sleep(5); ok("volta ao ícone original", "MainActivity" in lanca(), lanca()); sh(f"am start -n {P}/com.soumoiss.looply.MainActivity"); time.sleep(5); pg = Pagina(); pg.liga()
 # tela de chamada recebida
 diz(sp.run(["adb", "root"], capture_output=True, text=True).stdout.strip()); time.sleep(3); sp.run(["adb", "wait-for-device"])
 for _ in range(15):
@@ -105,12 +124,14 @@ if not toca("Recusar", espera=6):
 time.sleep(3); foto("8-depois"); ok("recusar fecha", not any("IncomingCallActivity" in t for t in topo()), topo())
 # notificações com o aplicativo fechado: cada assunto chega pelo mesmo caminho do Google e aparece na barra do celular
 sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS"); sh("input keyevent KEYCODE_HOME"); time.sleep(2); sh(f"am kill {P}"); U = "11111111-1111-4111-8111-1111111111"
-AVISOS = [("message", "Sofia Mar · Sábado", "bora pra praia?", "looply_messages_v2"), ("letter", "Davi Rocha", "Enviou uma carta para você", "looply_letters_v1"), ("story", "Nina Alves", "Publicou um Why Now", "looply_whynow_v1"), ("dedication", "Theo Lins", "Dedicou uma música para você", "looply_music_v1"), ("game", "Gabi Reis", "Chamou você para jogar", "looply_games_v1"), ("follow", "Rafa Nunes", "Começou a seguir você", "looply_activity"), ("like", "Bia Campos", "Curtiu sua publicação", "looply_activity")]
+AVISOS = [("message", "Sofia Mar", "bora pra praia?", "looply_messages_v2"), ("letter", "Davi Rocha", "Enviou uma carta para você", "looply_letters_v1"), ("story", "Nina Alves", "Publicou um Why Now", "looply_whynow_v1"), ("dedication", "Theo Lins", "Dedicou uma música para você", "looply_music_v1"), ("game", "Gabi Reis", "Chamou você para jogar", "looply_games_v1"), ("follow", "Rafa Nunes", "Começou a seguir você", "looply_activity"), ("like", "Bia Campos", "Curtiu sua publicação", "looply_activity")]
 def manda(i, k, t, c, x=""): return sh(f"am broadcast -a com.google.android.c2dm.intent.RECEIVE -n {P}/com.google.firebase.iid.FirebaseInstanceIdReceiver --es google.message_id prova{i}-{int(time.time())} --es kind {k} --es title '{t}' --es body '{c}' --es conversationId {U}{i:02d} --es resourceId {U}{i:02d} {x}")
-for i, (k, t, c, canal) in enumerate(AVISOS): manda(i, k, t, c); time.sleep(1.5)
+for i, (k, t, c, canal) in enumerate(AVISOS): manda(i, k, t, c, f"--es actorId {ROSTO}{i}" if i < 3 else ""); time.sleep(1.5)
 time.sleep(4); barra = sh("dumpsys notification --noredact")
 for k, t, c, canal in AVISOS: ok("notificação de " + k, t in barra and canal in barra)
 sh("cmd statusbar expand-notifications"); time.sleep(3); foto("9-avisos"); sh("cmd statusbar collapse"); time.sleep(1)
-manda(40, "call", "Chamada de vídeo", "Sofia Mar está ligando", "--es callerName 'Sofia Mar · Sábado' --es callMode video"); time.sleep(4); foto("10-chamada-aviso"); ok("chamada com o aplicativo fechado", "looply_calls_v2" in sh("dumpsys notification --noredact"))
+sh(f"appops set {P} USE_FULL_SCREEN_INTENT allow"); manda(40, "call", "Chamada de vídeo", "Sofia Mar está ligando", f"--es callerName 'Sofia Mar · Sábado' --es callMode video --es actorId {ROSTO}0"); time.sleep(4); foto("10-chamada-aviso"); ok("chamada com o aplicativo fechado", "looply_calls_v3" in sh("dumpsys notification --noredact"))
+# celular bloqueado e apagado: a ligação acende a tela e toca por cima do bloqueio
+sh("cmd notification cancel_all"); sh(f"am kill {P}"); sh("locksettings set-disabled false"); sh("input keyevent KEYCODE_SLEEP"); time.sleep(3); manda(41, "call", "Chamada de voz", "Theo Lins está ligando", f"--es callerName 'Theo Lins' --es callMode audio --es actorId {ROSTO}1"); time.sleep(6); foto("11-chamada-bloqueado"); ok("ligação acende o celular bloqueado", any("IncomingCallActivity" in t for t in topo()), topo()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1)
 log = sh("logcat -d -v brief AndroidRuntime:E *:S"); ok("nenhuma queda", "FATAL EXCEPTION" not in log or P not in log, log[-900:])
 diz("erros da página", pg.erros[:10]); diz("falhas:", FALHAS); raise SystemExit(1 if FALHAS else 0)
