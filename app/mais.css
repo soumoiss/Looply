@@ -45,7 +45,7 @@
 .trk>.on b{color:var(--act)}[data-view=playlist] .search{margin:4px 16px 8px}
 .hj.bv p{flex:1;font-weight:550;line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}.hj.bv>button{width:2rem;height:2rem;flex:none;display:grid;place-items:center;border-radius:50%;color:var(--tx3);align-self:flex-start}.hj.bv>button .ic{width:.9rem;height:.9rem}
 .imp{display:grid;justify-items:center;gap:4px;padding:18px 24px 34px}.imp b{font:700 4.4rem/1 var(--title)}.imp span{color:var(--tx2);margin-bottom:14px}.imp .adi-p{width:100%}
-.row>.v{flex:0 1 auto;min-width:0;max-width:56%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row>.v{margin-left:auto;flex:0 1 auto;min-width:0;max-width:56%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sala.wfoto .cx .glass,.sala.wfoto .bar .glass,.sala.wfoto .pinb{background:color-mix(in srgb,var(--card) 64%,transparent)}
 .row:has(>.v)>b.t{flex:1 0 auto;max-width:70%}
 /* telas largas: tudo na mesma coluna */
