@@ -20,5 +20,16 @@ export async function tocador(x, { auto = true, mudo = false } = {}) {
   const src = x.de === "youtube" ? `https://www.youtube-nocookie.com/embed/${id}?autoplay=${auto ? 1 : 0}&mute=${mudo ? 1 : 0}&playsinline=1&loop=1&playlist=${id}&rel=0&enablejsapi=1${typeof location !== "undefined" ? "&origin=" + encodeURIComponent(location.origin) : ""}` : x.de === "instagram" ? `https://www.instagram.com/${x.t}/${id}/embed/` : `https://www.tiktok.com/player/v1/${id}?autoplay=${auto ? 1 : 0}&muted=${mudo ? 1 : 0}&loop=1&rel=0&description=0&music_info=0&native_context_menu=0`;
   const f = document.createElement("iframe"); f.src = src; f.title = "Vídeo do " + x.nome; f.allow = "autoplay;encrypted-media;fullscreen;picture-in-picture"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin"; f.className = "fr-" + x.de; if (x.de === "instagram") { f.scrolling = "no"; f.style.opacity = 0; f.addEventListener("load", () => { f.style.opacity = 1; }); } return f;
 }
+// o Instagram avisa a altura do que mostra: dela sai a proporção verdadeira da foto (54 de cabeçalho e 154 de rodapé são dele)
+const MED = "looply.ig", med = new Map(); if (typeof document !== "undefined") {
+  try { for (const [k, v] of JSON.parse(localStorage.getItem(MED)) || []) med.set(k, v); } catch {}
+  addEventListener("message", e => {
+    if (e.origin !== "https://www.instagram.com" || typeof e.data !== "string") return; let h = 0; try { const d = JSON.parse(e.data); h = d.type === "MEASURE" ? Number(d.details.height) : 0; } catch {} if (!(h > 260)) return;
+    const f = [...document.querySelectorAll("iframe.fr-instagram")].find(x => x.contentWindow === e.source), id = /\/p\/([\w-]+)\/embed/.exec(f?.src || "")?.[1]; if (!id || !f.clientWidth) return;
+    const b = Math.min(1.91, Math.max(.62, f.clientWidth / (h - 208))), n = [.75, .8, 1, 1.25, 1.3333, 1.7778, 1.91].sort((x, y) => Math.abs(x / b - 1) - Math.abs(y / b - 1))[0], r = Math.abs(n / b - 1) < .07 ? n : Math.round(b * 1000) / 1000; // sem a linha de curtidas a altura vem um pouco menor f.closest(".pc-m")?.style.setProperty("--r", r); f.closest(".ryt")?.style.setProperty("--ir", 1 / r);
+    if (med.get(id) !== r) { med.delete(id); med.set(id, r); try { localStorage.setItem(MED, JSON.stringify([...med].slice(-300))); } catch {} }
+  });
+}
+export const razaoIG = x => x?.de === "instagram" && x.t === "p" && med.get(x.id) || 0;
 // tocar, pausar e som sem depender dos botões do site de fora
 export function comando(f, o) { if (!f?.contentWindow) return; if (f.classList.contains("fr-youtube")) f.contentWindow.postMessage(JSON.stringify({ event: "command", func: { toca: "playVideo", pausa: "pauseVideo", som: "unMute", mudo: "mute" }[o], args: [] }), "https://www.youtube-nocookie.com"); if (f.classList.contains("fr-tiktok")) f.contentWindow.postMessage({ "x-tiktok-player": true, type: { toca: "play", pausa: "pause", som: "unMute", mudo: "mute" }[o], value: null }, "https://www.tiktok.com"); }
