@@ -1,0 +1,43 @@
+carga do emulador 12.63 6.90 2.66 1/2493 4260
+ok    aviso para atualizar 
+ok    atualiza por dentro do aplicativo 4.2.1 -> 4.2.10
+chrome package:com.android.chrome
+página de dentro do APK 3.0.2-debug-download-20261030 https://soumoiss.github.io/Looply/login.html
+aviso no aplicativo 3.0.2-debug-download-20261030 True
+ok    aviso no aplicativo 3.0.2 
+abriu 3.0.2-debug-download-20261030 ['topResumedActivity=ActivityRecord{5733773 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t11}']
+aviso no aplicativo 4.1.4 True
+ok    aviso no aplicativo 4.1.4 
+abriu 4.1.4 ['topResumedActivity=ActivityRecord{aaa4025 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t13}']
+som aplicativo 4.2.10 ["connected",false,4.6,false] 
+    Communication route clients:
+    Computed Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    Applied Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    Active communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    mAudioModeOwner: AudioModeInfo: mMode=MODE_NORMAL, mPid=0, mUid=0
+    01-01 21:00:11:389 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: resetBluetoothSco
+    01-01 21:04:03:300 setCommunicationRouteForClient for uid: 10212 device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] isPrivileged: false f
+    01-01 21:04:03:300 updateCommunicationRoute, preferredCommunicationDevice: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] eventSource: setCom
+    tocando: ['AudioPlaybackConfiguration piid:127 deviceId:2 type:AAudio u/pid:10212/5539 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null sessionId:-1 mutedState:none']
+ok    instala por cima 
+ok    aplicativo novo abre na entrada 
+ok    sem aviso no aplicativo em dia 
+som aplicativo novo, chamada ["connected",false,4.5,false] {'t': 'som', 'modo': 3, 'saida': 2, 'vl': 60, 'vm': 80, 'mudo': False}
+    Communication route clients:
+    Computed Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    Applied Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    Active communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[]
+    mAudioModeOwner: AudioModeInfo: mMode=MODE_IN_COMMUNICATION, mPid=5726, mUid=10212
+    01-01 21:00:11:389 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: resetBluetoothSco
+    01-01 21:04:03:300 setCommunicationRouteForClient for uid: 10212 device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] isPrivileged: false f
+    01-01 21:04:03:300 updateCommunicationRoute, preferredCommunicationDevice: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] eventSource: setCom
+    01-01 21:04:10:660 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: onCommunicationRouteClientDied
+    01-01 21:04:25:490 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: setNewModeOwner
+    01-01 21:04:26:752 setCommunicationRouteForClient for uid: 10212 device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] isPrivileged: false f
+    01-01 21:04:26:752 updateCommunicationRoute, preferredCommunicationDevice: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] eventSource: setCom
+    tocando: ['AudioPlaybackConfiguration piid:143 deviceId:2 type:AAudio u/pid:10212/5726 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_UNKNOWN source=DEFAULT flags=0x0 tags= bundle=null sessionId:-1 mutedState:none']
+ok    a voz do outro toca ["connected",false,4.5,false]
+ok    a voz sai pelo alto-falante Communication route clients: Computed Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] Applied Preferred communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] Active communication device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles:[] descriptors:[] mAudioModeOwner: AudioModeInfo: mMode=MODE_
+    jogo: ['01-01 21:00:11:389 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: resetBluetoothSco', '01-01 21:04:03:300 setCommunicationRouteForClient for uid: 10212 device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles', '01-01 21:04:03:300 updateCommunicationRoute, preferredCommunicationDevice: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profil', '01-01 21:04:10:660 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: onCommunicationRouteClientDied']
+    depois: ['mAudioModeOwner: AudioModeInfo: mMode=MODE_NORMAL, mPid=0, mUid=0', '01-01 21:00:11:389 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: resetBluetoothSco', '01-01 21:04:03:300 setCommunicationRouteForClient for uid: 10212 device: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profiles', '01-01 21:04:03:300 updateCommunicationRoute, preferredCommunicationDevice: AudioDeviceAttributes: role:output type:speaker addr: name:sdk_gphone64_x86_64 profil', '01-01 21:04:10:660 updateCommunicationRoute, preferredCommunicationDevice: null eventSource: onCommunicationRouteClientDied']
+falhas: []
