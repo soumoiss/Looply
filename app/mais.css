@@ -48,3 +48,5 @@
 .row>.v{flex:0 1 auto;min-width:0;max-width:56%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sala.wfoto .cx .glass,.sala.wfoto .bar .glass,.sala.wfoto .pinb{background:color-mix(in srgb,var(--card) 64%,transparent)}
 .row:has(>.v)>b.t{flex:1 0 auto;max-width:70%}
+/* telas largas: tudo na mesma coluna */
+@media (min-width:900px){.screen>.fill>.scroll>*{max-width:680px;margin-left:auto;margin-right:auto}.cp{display:block}.wn-h{width:100%}.screen>.scroll>.search{margin-left:auto;margin-right:auto;width:min(680px,calc(100% - 32px));max-width:none}}

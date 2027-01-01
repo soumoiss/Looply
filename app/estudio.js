@@ -158,7 +158,7 @@ view("editor", (el, { blob, kind, to, only, song, dura, fundo, texto: jaTexto, i
   async function poeMusica(o, abre) {
     const M = { ...o, src: o.arq ? URL.createObjectURL(o.arq) : o.song.previewUrl, ini: 0, vol: .85, seg: 15, dur: 30 }; if (C.musica?.arq) URL.revokeObjectURL(C.musica.src); C.musica = M; palco.song = M.song; if (o.song.artwork) imagem(grande(o.song.artwork)).then(() => palco.itens.filter(i => i.t === "musica").forEach(i => palco.poe(i, true))).catch(() => {});
     if (!foto) { m0.muted = C.som === 0 || true; C.som = 0; } const i = C.itens.find(x => x.t === "musica"); if (i) palco.poe(i, true); else { add({ t: "musica", estilo: 0, y: RH * .8 }); passado.pop(); escolhe(null); }
-    trilha.el.addEventListener("loadedmetadata", () => { if (C.musica === M) { M.dur = trilha.dur || 30; if (modo === "trilha") musica(); } }, { once: true }); tocaMus(); musUi(); tudoUi(); if (abre) musica();
+    trilha.el.addEventListener("loadedmetadata", () => { if (C.musica === M) { M.dur = trilha.dur || 30; if (modo === "trilha") musica(); } }, { once: true }); tocaMus(); musUi(); tudoUi(); if (!M.src) toast("Música sem prévia", "music_note"); else if (abre) musica();
   }
   const semMusica = mudo => { const M = C.musica; if (!M) return; if (M.arq) URL.revokeObjectURL(M.src); C.musica = null; palco.song = null; trilha.para(); if (!mudo) { C.itens = C.itens.filter(i => i.t !== "musica"); palco.define(C.itens); } if (!foto) { C.som = 1; m0.muted = false; } if (sel?.t === "musica") escolhe(null); if (modo === "trilha") fechaModo?.(); tudoUi(); };
   const buscaMusica = async () => { const x = await escolher({ cls: "escuro", arquivo: true }); if (x) await poeMusica(x, true); else if (C.musica) tocaMus(); };

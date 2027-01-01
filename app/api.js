@@ -49,6 +49,8 @@ export async function upload(bucket, path, blob) {
   if (blob.size > 25e6 || T) throw Error("envio"); await store("upload", bucket, path, blob); return path;
 }
 export const removeFile = (b, p) => store("remove", b, p).catch(() => {});
+// os arquivos saem antes da linha que os usa: depois dela o serviço já não sabe de quem eram, recusa, e eles ficariam ocupando espaço para sempre
+export const limpaArquivos = (b, l) => Promise.race([Promise.all(l.map(p => removeFile(b, p))), wait(6000)]);
 const endereco = async (b, p) => { const g = ends[b + "|" + p]; return g && g[1] > Date.now() ? g[0] : (await assina(b, p)).u; };
 export const readFile = async (b, p) => { if (!T) { const u = await endereco(b, p); for (const x of [perto(u), FILES + "/storage/pipe?u=" + encodeURIComponent(u)]) { const r = await fetch(x).catch(() => null); if (r?.ok) return r.blob(); } } return (await store("read", b, p)).blob(); };
 // Fotos e vídeos passam por uma entrega guardada: cada arquivo sai do armazenamento do banco uma vez só, e a cota gratuita de lá não acaba.
