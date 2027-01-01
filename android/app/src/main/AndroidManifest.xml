@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -39,6 +40,25 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="soumoiss.github.io" android:path="/Looply" />
+                <data android:scheme="https" android:host="soumoiss.github.io" android:pathPrefix="/Looply/" />
+            </intent-filter>
+        </activity>
+        <!-- compartilhar de qualquer aplicativo: uma janela por cima de onde a pessoa está, sem abrir o Looply inteiro -->
+        <activity
+            android:name=".Compartilhar"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="standard"
+            android:taskAffinity=""
+            android:theme="@style/Janela"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -53,14 +73,10 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="video/*" />
             </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="soumoiss.github.io" android:path="/Looply" />
-                <data android:scheme="https" android:host="soumoiss.github.io" android:pathPrefix="/Looply/" />
-            </intent-filter>
         </activity>
+        <receiver android:name=".Atualizou" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
         <!-- ícones da tela inicial: o primeiro é o original -->
         <activity-alias android:name=".MainActivity" android:enabled="true" android:exported="true" android:icon="@mipmap/ic_original" android:roundIcon="@mipmap/ic_original" android:label="@string/app_name" android:targetActivity=".Tela">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
@@ -75,72 +91,6 @@
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <activity-alias android:name=".Icone_branco" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_branco" android:roundIcon="@mipmap/ic_branco" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_ouro" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_ouro" android:roundIcon="@mipmap/ic_ouro" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_cromo" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_cromo" android:roundIcon="@mipmap/ic_cromo" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_arco" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_arco" android:roundIcon="@mipmap/ic_arco" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_poente" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_poente" android:roundIcon="@mipmap/ic_poente" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_neon" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_neon" android:roundIcon="@mipmap/ic_neon" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_aurora" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_aurora" android:roundIcon="@mipmap/ic_aurora" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_papel" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_papel" android:roundIcon="@mipmap/ic_papel" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_caderno" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_caderno" android:roundIcon="@mipmap/ic_caderno" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_lacre" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_lacre" android:roundIcon="@mipmap/ic_lacre" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_mar" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_mar" android:roundIcon="@mipmap/ic_mar" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_lua" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_lua" android:roundIcon="@mipmap/ic_lua" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_cerejeira" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_cerejeira" android:roundIcon="@mipmap/ic_cerejeira" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_galaxia" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_galaxia" android:roundIcon="@mipmap/ic_galaxia" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_pixel" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_pixel" android:roundIcon="@mipmap/ic_pixel" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_quadrinho" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_quadrinho" android:roundIcon="@mipmap/ic_quadrinho" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_cordel" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_cordel" android:roundIcon="@mipmap/ic_cordel" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_delta" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_delta" android:roundIcon="@mipmap/ic_delta" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_rosa_noite" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_rosa_noite" android:roundIcon="@mipmap/ic_rosa_noite" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_palco" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_palco" android:roundIcon="@mipmap/ic_palco" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_sao_joao" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_sao_joao" android:roundIcon="@mipmap/ic_sao_joao" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_chuva" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_chuva" android:roundIcon="@mipmap/ic_chuva" android:label="@string/app_name" android:targetActivity=".Tela">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity-alias>
-        <activity-alias android:name=".Icone_jardim" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_jardim" android:roundIcon="@mipmap/ic_jardim" android:label="@string/app_name" android:targetActivity=".Tela">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
         <activity

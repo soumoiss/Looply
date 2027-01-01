@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ContentValues
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -19,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.provider.OpenableColumns
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -45,6 +46,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -62,7 +64,10 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /** Looply: o site em tela cheia, com câmera, galeria, microfone, arquivos, notificações e chamadas do aparelho. */
-class Tela : Activity() {
+open class Tela : Activity() {
+    /** Verdadeiro na janela de compartilhar, que aparece por cima de outro aplicativo. */
+    protected open val janela get() = false
+    private val comeco get() = if (janela) "$INICIO?janela=1" else INICIO
     private lateinit var raiz: FrameLayout
     private lateinit var web: WebView
     private var cheia: View? = null
@@ -89,7 +94,7 @@ class Tela : Activity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         raiz = FrameLayout(this)
-        raiz.setBackgroundColor(getColor(R.color.tinta))
+        raiz.setBackgroundColor(if (janela) Color.argb(92, 0, 0, 0) else getColor(R.color.tinta))
         setContentView(raiz)
         montarEspera()
         ViewCompat.setOnApplyWindowInsetsListener(raiz) { _, i ->
@@ -112,9 +117,9 @@ class Tela : Activity() {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
             override fun shouldInterceptRequest(r: WebResourceRequest) = recebido(r.url)
         })
-        if (salvo == null || web.restoreState(salvo) == null) web.loadUrl(destino(intent) ?: INICIO)
-        if (salvo == null) chegou(intent)
-        atual = WeakReference(this)
+        if (janela) web.loadUrl(comeco) else if (salvo == null || web.restoreState(salvo) == null) web.loadUrl(destino(intent) ?: INICIO)
+        if (salvo == null || janela) chegou(intent)
+        if (!janela) atual = WeakReference(this)
     }
 
     override fun onNewIntent(i: Intent) {
@@ -135,7 +140,7 @@ class Tela : Activity() {
             // só atende ou recusa uma chamada que tocou de verdade neste aparelho
             val c = rota.removePrefix("#/c/").substringBefore("/")
             val p = getSharedPreferences(APARELHO, MODE_PRIVATE)
-            if (p.getString("pending_incoming_call", null) != c || System.currentTimeMillis() - p.getLong("pending_incoming_call_at", 0) !in 0..45_000L) return null
+            if (p.getString("pending_incoming_call", null) != c || System.currentTimeMillis() - p.getLong("pending_incoming_call_at", 0) !in 0..LooplyMessagingService.TOCA + 15_000L) return null
             p.edit().remove("pending_incoming_call").remove("pending_incoming_call_at").apply()
             getSystemService(NotificationManager::class.java).cancel(c.hashCode())
         }
@@ -151,11 +156,13 @@ class Tela : Activity() {
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 99 * d }
             setPadding((28 * d).toInt(), (14 * d).toInt(), (28 * d).toInt(), (14 * d).toInt()); setOnClickListener { deNovo() }
         }
+        val lado = ((if (janela) 96 else 228) * d).toInt()
         espera = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            addView(logo, LinearLayout.LayoutParams((228 * d).toInt(), (228 * d).toInt())); addView(tentar, LinearLayout.LayoutParams(-2, -2))
+            if (janela) { setPadding(0, (34 * d).toInt(), 0, (54 * d).toInt()); background = GradientDrawable().apply { setColor(getColor(R.color.tinta)); cornerRadii = floatArrayOf(34 * d, 34 * d, 34 * d, 34 * d, 0f, 0f, 0f, 0f) } }
+            addView(logo, LinearLayout.LayoutParams(lado, lado)); addView(tentar, LinearLayout.LayoutParams(-2, -2))
         }
-        raiz.addView(espera, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        raiz.addView(espera, if (janela) FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM) else FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         (logo.drawable as? Animatable)?.start()
     }
 
@@ -170,7 +177,7 @@ class Tela : Activity() {
         val texto = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT)).distinct().filter { it.isNotBlank() }
             .let { l -> if (l.size == 2 && l[1].contains(l[0])) l[1] else l.joinToString("\n") }
         val tipo = i.type.orEmpty()
-        i.action = Intent.ACTION_MAIN // girar a tela ou voltar não repete o recebimento
+        if (!janela) i.action = Intent.ACTION_MAIN // girar a tela ou voltar não repete o recebimento
         thread {
             val pasta = File(cacheDir, "recebido").apply { deleteRecursively(); mkdirs() }
             val lista = JSONArray()
@@ -224,7 +231,8 @@ class Tela : Activity() {
                 if (principal) try { recado(JSONObject(m.data ?: "{}"), volta) } catch (e: Exception) { aviso("Não foi possível concluir") }
             }
         }
-        ChatAvatarCache.register(this, web)
+        // a entrada na conta fica no endereço do servidor do Looply: sem isto o Android joga fora e pede a senha de novo
+        CookieManager.getInstance().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) }
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (!r.isForMainFrame || r.url.toString().startsWith(INICIO)) return false
@@ -247,7 +255,7 @@ class Tela : Activity() {
                 if (r.isForMainFrame && e.statusCode >= 400) semConexao()
             }
             override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
-                raiz.removeView(v); v.destroy(); criar(); web.loadUrl(INICIO)
+                raiz.removeView(v); v.destroy(); criar(); web.loadUrl(comeco)
                 return true
             }
         }
@@ -377,19 +385,60 @@ class Tela : Activity() {
             .setPositiveButton("Liberar") { _, _ -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }.show()
     }
 
+    /** O login vale até a pessoa sair da conta: a cada uso, o prazo volta para mais de um ano. */
+    private fun guardarEntrada() {
+        val c = CookieManager.getInstance()
+        for (p in c.getCookie(CONTAS).orEmpty().split("; ")) if (p.substringBefore("=").endsWith("session_token") && p.substringAfter("=", "").length > 8)
+            c.setCookie(CONTAS, "$p; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=None")
+        c.flush()
+    }
+    private fun esquecerEntrada() {
+        CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+        Rostos.apaga(this)
+        runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(this) }
+        getSystemService(NotificationManager::class.java).cancelAll()
+    }
+
+    // ---------- permissões que fazem a ligação tocar com o Looply fechado ----------
+    private fun estado() = JSONObject().put("t", "estado").put("avisos", androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled())
+        .put("tela", Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent())
+        .put("bateria", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)).toString()
+
+    @Suppress("BatteryLife")
+    private fun liberar(o: String) {
+        val u = Uri.parse("package:$packageName")
+        val l = when (o) {
+            "tela" -> listOf(Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", u), Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            "bateria" -> listOf(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, u), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            else -> { if (Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS) && !getPreferences(MODE_PRIVATE).getBoolean("negou", false)) { getPreferences(MODE_PRIVATE).edit().putBoolean("negou", true).apply(); requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); return }; listOf(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
+        }
+        for (i in l) try { startActivity(i); return } catch (_: Exception) {}
+    }
+
     // ---------- recados do site: salvar, compartilhar e cor da barra ----------
     private fun recado(m: JSONObject, volta: JavaScriptReplyProxy) {
         when (m.optString("t")) {
             "recebidos" -> { volta.postMessage((recebidos ?: JSONObject().put("t", "recebidos").put("arquivos", JSONArray())).toString()); recebidos = null }
             // entrou na conta: só agora o Android pergunta sobre as notificações
-            "entrou" -> { if (Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); aparelho() }
+            "entrou" -> { if (!janela && Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS); aparelho(); guardarEntrada() }
+            "saiu" -> esquecerEntrada()
+            "estado" -> volta.postMessage(estado())
+            "libera" -> liberar(m.optString("o"))
+            // foto de perfil de alguém, para as notificações e as chamadas
+            "rosto" -> Rostos.guarda(this, m.optString("u"), if (m.optString("d").isBlank()) ByteArray(0) else Base64.decode(m.optString("d"), Base64.DEFAULT))
+            // a janela de compartilhar terminou; com rota, continua dentro do Looply
+            "fecha" -> if (janela) { m.optString("rota").takeIf { it.isNotBlank() }?.let { startActivity(Intent(this, Tela::class.java).setAction(Intent.ACTION_VIEW).putExtra(ROTA, it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }; finish(); semAnimacao() }
             // ajustes de notificação do próprio Android
             "avisos" -> if (Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS) && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS) else runCatching { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }
             // conversa aberta: a notificação dela sai da barra
             "lido" -> getSystemService(NotificationManager::class.java).cancel(LooplyMessagingService.numero(m.optString("c")))
             "ligacao" -> ligacao(m.optBoolean("on"), m.optString("nome"), m.optBoolean("video"))
-            // ícone da tela inicial: a troca acontece quando a pessoa sai, para o Android não fechar o aplicativo no meio do uso
-            "icone" -> if (m.optString("n") in ICONES) { getSharedPreferences("looply_icone", MODE_PRIVATE).edit().putString("n", m.optString("n")).apply(); volta.postMessage(JSONObject().put("t", "icone").put("n", m.optString("n")).toString()) }
+            // ícone da tela inicial: o Looply se fecha e o Android troca o ícone na hora
+            "icone" -> if (m.optString("n") in Icones.lista) {
+                Icones.escolhe(this, m.optString("n"))
+                volta.postMessage(JSONObject().put("t", "icone").put("n", m.optString("n")).toString())
+                if (m.optBoolean("ja")) raiz.postDelayed({ moveTaskToBack(true); raiz.postDelayed({ runCatching { Icones.aplica(applicationContext) }; finishAndRemoveTask() }, 350) }, 250)
+            }
             "barra" -> WindowCompat.getInsetsController(window, raiz).apply {
                 isAppearanceLightStatusBars = !m.optBoolean("escura"); isAppearanceLightNavigationBars = !m.optBoolean("escura")
             }
@@ -478,41 +527,40 @@ class Tela : Activity() {
         tentar.visibility = View.INVISIBLE
         esperaRede?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         esperaRede = null
-        web.loadUrl(INICIO)
+        web.loadUrl(comeco)
     }
 
     private fun voltar() {
         if (cheia != null) web.webChromeClient?.onHideCustomView()
         else if (web.canGoBack()) web.goBack()
+        else if (janela) { finish(); semAnimacao() }
         else moveTaskToBack(true)
     }
     @Deprecated("Usado antes do Android 13")
     override fun onBackPressed() = voltar()
 
     override fun onSaveInstanceState(s: Bundle) { super.onSaveInstanceState(s); web.saveState(s) }
-    override fun onResume() { super.onResume(); web.onResume(); visivel = true; atual = WeakReference(this); aparelho() }
-    override fun onPause() { visivel = false; if (!emLigacao) web.onPause(); super.onPause() }
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations) trocarIcone() }
+    @Suppress("DEPRECATION")
+    private fun semAnimacao() = overridePendingTransition(0, 0)
 
-    /** Cada ícone é uma entrada do aplicativo no Android; só a escolhida fica ligada. */
-    private fun trocarIcone() {
-        val novo = getSharedPreferences("looply_icone", MODE_PRIVATE).getString("n", null) ?: return
-        fun peca(n: String) = ComponentName(this, if (n == ICONES[0]) "$packageName.MainActivity" else "$packageName.Icone_" + n.replace('-', '_'))
-        val ligado = ICONES.firstOrNull { n -> packageManager.getComponentEnabledSetting(peca(n)).let { it == PackageManager.COMPONENT_ENABLED_STATE_ENABLED || it == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && n == ICONES[0] } }
-        if (ligado == novo) return
-        packageManager.setComponentEnabledSetting(peca(novo), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        for (n in ICONES) if (n != novo) packageManager.setComponentEnabledSetting(peca(n), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+    override fun onResume() {
+        super.onResume(); web.onResume()
+        if (!janela) { visivel = true; atual = WeakReference(this) }
+        aparelho(); web.evaluateJavascript("dispatchEvent(new Event('looply:voltou'))", null)
     }
+    override fun onPause() { if (!janela) visivel = false; guardarEntrada(); if (!emLigacao) web.onPause(); super.onPause() }
+    override fun onStop() { super.onStop(); if (!janela && !isChangingConfigurations) runCatching { Icones.aplica(applicationContext) } }
     override fun onDestroy() { esperaRede?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }; if (emLigacao) stopService(Intent(this, LigacaoService::class.java)); entregar(null); raiz.removeAllViews(); web.destroy(); super.onDestroy() }
 
     companion object {
-        val ICONES = listOf("original", "original-noite", "tinta", "grafite", "branco", "ouro", "cromo", "arco", "poente", "neon", "aurora", "papel", "caderno", "lacre", "mar", "lua", "cerejeira", "galaxia", "pixel", "quadrinho", "cordel", "delta", "rosa-noite", "palco", "sao-joao", "chuva", "jardim")
         const val ORIGEM = "https://soumoiss.github.io"
         const val INICIO = "$ORIGEM/Looply/"
         const val ROTA = "looply_route"
+        /** Onde fica a entrada na conta. */
+        const val CONTAS = "https://ep-fancy-smoke-b7d6t1s6.neonauth.c-13.us-east-1.aws.neon.tech/neondb/auth/"
         const val APARELHO = "looply_android_device"
         private const val ID = "[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
-        private val ROTAS = Regex("""#/(?:c/$ID(?:/(?:atende|recusa))?|carta/$ID|dedicatoria/$ID|agora(?:/$ID)?|p/$ID|chat|cartas|musica|galeria|atividade)""")
+        private val ROTAS = Regex("""#/(?:c/$ID(?:/(?:atende|recusa))?|carta/$ID|dedicatoria/$ID|agora(?:/$ID)?|p/$ID|pessoa/$ID|u/$ID|chat|cartas|musica|galeria|atividade)""")
         @Volatile var visivel = false
         var atual: WeakReference<Tela>? = null
         const val VOLTA_ARQUIVO = 1

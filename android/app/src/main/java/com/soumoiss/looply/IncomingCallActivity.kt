@@ -17,7 +17,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
-import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
 import androidx.core.view.WindowCompat
 
 /** Chamada recebida com o celular bloqueado: foto, nome e dois botões. */
@@ -46,9 +45,8 @@ class IncomingCallActivity : Activity() {
             ObjectAnimator.ofPropertyValuesHolder(onda, PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.9f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.9f), PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f))
                 .apply { duration = 2700; startDelay = n * 900L; repeatCount = ObjectAnimator.INFINITE; start() }
         }
-        val foto = ChatAvatarCache.load(this, intent.getStringExtra("actorId"))
-        palco.addView(if (foto != null) ImageView(this).apply { setImageDrawable(RoundedBitmapDrawableFactory.create(resources, foto).apply { isCircular = true }) }
-            else TextView(this).apply { text = nome.take(1).uppercase(); textSize = 56f; gravity = Gravity.CENTER; setTextColor(getColor(R.color.tinta)); background = bola(Color.WHITE) },
+        val foto = Rostos.de(this, intent.getStringExtra("actorId"), nome, 512)
+        palco.addView(ImageView(this).apply { setImageBitmap(foto) },
             FrameLayout.LayoutParams(dp(148), dp(148), Gravity.CENTER))
         meio.addView(palco, LinearLayout.LayoutParams(-1, dp(290)))
         meio.addView(TextView(this).apply { text = nome; textSize = 34f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = ResourcesCompat.getFont(context, R.font.cabin); setPadding(dp(24), 0, dp(24), 0) })
@@ -65,7 +63,7 @@ class IncomingCallActivity : Activity() {
         raiz.addView(botoes, FrameLayout.LayoutParams(-1, dp(120), Gravity.BOTTOM).apply { bottomMargin = dp(84) })
         setContentView(raiz)
         // para de tocar junto com a notificação
-        raiz.postDelayed({ if (!isFinishing) finish() }, 31_000L)
+        raiz.postDelayed({ if (!isFinishing) finish() }, LooplyMessagingService.TOCA + 1000L)
     }
 
     private fun responde(conversa: String, acao: String) {

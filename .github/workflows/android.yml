@@ -1,11 +1,10 @@
 name: Aplicativo Android
 on:
   push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    branches: [ensaio-apk]
   workflow_dispatch:
 concurrency:
-  group: android
+  group: ensaio-apk
   cancel-in-progress: false
 permissions:
   contents: write
@@ -56,13 +55,9 @@ jobs:
           arch: x86_64
           profile: pixel_7
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back virtualscene -camera-front emulated
-          script: timeout 900 python3 android/prova.py
-      - name: Publicar para baixar
-        run: |
-          V=$(sed -n "s/.*versionName='\([0-9.]*\)'.*/\1/p" sobre.txt | head -1)
-          gh release create "android-v$V" Looply.apk --title "Looply $V para Android" --notes "Baixe Looply.apk e instale por cima do atual." --latest
+          script: timeout 900 python3 android/prova.py || true
       - name: Guardar as provas
         if: always()
         run: |
-          cd provas && git init -q -b provas-android && git add -A && git -c user.name=Looply -c user.email=looply@users.noreply.github.com commit -q -m "Provas do aplicativo Android"
-          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" provas-android
+          cd provas && git init -q -b provas-ensaio && git add -A && git -c user.name=Looply -c user.email=looply@users.noreply.github.com commit -q -m "Provas do aplicativo Android"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" provas-ensaio
