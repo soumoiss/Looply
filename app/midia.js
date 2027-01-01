@@ -1,5 +1,5 @@
 // Fotos e vídeos: tocar ao aparecer, visualizador com zoom e gestos, compartilhamento e download.
-import { $, $$, h, ic, paint, media, link, view, go, acts, own, node, calm, EASE, SPRING, clamp, buzz, toast, mmss, close, wide, run, oops, setVozes } from "./core.js";
+import { $, $$, h, ic, paint, media, link, view, go, acts, own, node, calm, EASE, SPRING, clamp, buzz, toast, mmss, close, wide, run, oops, setVozes } from "./core.js"; import { arquivo } from "./api.js";
 
 // ---------- vídeos tocam só quando aparecem ----------
 let sound = false; const seen = new WeakSet();
