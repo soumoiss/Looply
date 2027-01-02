@@ -1145,20 +1145,27 @@ function age(g, u, a, d, x) {
         nao("gente");
       inicia(g, x);
       break;
-    case "denovo":
+    case "denovo": {
       if (!dentro || g.status !== "fim")
         nao("status");
+      const foram = x.perto ? g.jogadores.filter((y) => y !== u && !x.perto(y)) : [];
+      g.jogadores = g.jogadores.filter((y) => !foram.includes(y));
       if (g.jogadores.length + g.fila.length < min) {
         g.status = "aberta";
         g.estado = {};
         g.segredo = {};
+        g.vencedor = null;
         g.criador = u;
         g.criada = x.agora;
         g.recusas = [];
         break;
       }
       inicia(g, x);
+      for (const y of foram)
+        if (!g.jogadores.includes(y))
+          g.fora[y] = 0;
       break;
+    }
     case "pula":
       if (!dentro || g.status !== "ativa" || !g.vez || g.vez === u || x.agora - g.em < (x.presente(g.vez) ? 60000 : 15000))
         nao("cedo");
@@ -1294,6 +1301,7 @@ class Mesas {
     return {
       agora,
       direta: this.s.gente().kind === "direct",
+      perto: (k) => on.has(k) || agora - vi(k) < 2500,
       presente: (k) => on.has(k) || agora - Math.max(vi(k), g?.iniciada || 0) < GRACA,
       palavra,
       novaTela: () => {
@@ -1425,8 +1433,11 @@ class Mesas {
       this.avisa([d], { type: "jogo", k: "entrou", u, j, id: c.id }, u, "Aceitou você no " + nome);
     if (a === "nega")
       this.avisa([d], { type: "jogo", k: "negou", u, j, id: c.id });
-    if (a === "denovo" && c.status === "aberta")
-      this.convida(c, u);
+    if (a === "denovo") {
+      const foram = g.jogadores.filter((y) => !c.jogadores.includes(y));
+      if (foram.length || c.status === "aberta")
+        this.convida(c, u, foram.length ? foram : null);
+    }
     if (c.status === "ativa" && c.vez && c.vez !== g.vez && c.vez !== u && !on.includes(c.vez)) {
       this.avisa([c.vez], { type: "jogo", k: "vez", u: u || c.ultimo, j, id: c.id });
       this.vez[j] = { u: c.vez, de: u || c.ultimo, em: Date.now() + 9000 };
@@ -2086,10 +2097,10 @@ class LooplyConversationRoom extends DurableObject {
     return true;
   }
   gravouDe(u, c, id, ids) {
-    const r = this.avisa(ids, { type: "gravou", c, u, id });
+    const r = this.avisa([...ids, u], { type: "gravou", c, u, id });
     if (this.env.PUSH)
       this.ctx.waitUntil((async () => {
-        if (r.vis.length)
+        if (r.vis.some((x) => x !== u))
           await new Promise((ok) => setTimeout(ok, 1600));
         const pula = [...this.acks.get(id)?.s || []];
         this.acks.delete(id);
