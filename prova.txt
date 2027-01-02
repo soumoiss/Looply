@@ -1,0 +1,52 @@
+ok    instala Performing Streamed Install
+Success
+
+restarting adbd as root
+usuário 0
+processo nenhum
+ok    fechado: a notificação traz Responder e Marcar como lida 
+ok    fechado: as duas mensagens aparecem 
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Collapse', 'Sofia Mar', '•', 'Looply', '•', 'now', 'Alerted', 'bora pra praia?', 'saio 8h', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:33', 'Sat, Jan 2', 'Wifi signal full.', 'Phone signal full.', 'Battery charging, 100 percent.', '100%']
+ok    fechado: toca em Responder 
+ok    fechado: a resposta entra na notificação 
+ok    fechado: sem conta no aparelho, avisa que não foi e oferece de novo 4.4s
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Collapse', 'Sofia Mar', '•', 'Looply', '•', 'now', 'Alerted', 'bora pra praia?', 'saio 8h', 'Você', 'Não enviada: ja vou', 'Tentar de novo', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:33', 'Sat, Jan 2', 'Wifi signal full.', 'Phone three bars.', 'Battery charging, 100 percent.', '100%']
+página ['I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)']
+ok    fechado: tentar de novo 
+ok    fechado: avisa de novo, sem repetir o texto 1
+ok    fechado: marcar como lida tira da barra 
+processo 3674
+ok    em segundo plano: a notificação traz Responder e Marcar como lida 
+ok    em segundo plano: as duas mensagens aparecem 
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Sofia Mar', '•', 'now', 'Alerted', 'saio 8h', 'Expand', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:34', 'Sat, Jan 2', 'Wifi signal full.', 'Phone signal full.', 'Battery charging, 100 percent.', '100%']
+ok    em segundo plano: toca em Responder 
+ok    em segundo plano: a resposta entra na notificação 
+ok    em segundo plano: sem conta no aparelho, avisa que não foi e oferece de novo 2.4s
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Sofia Mar', '•', 'now', 'Alerted', 'Você:', 'Não enviada: ja vou', 'saio 8h', 'Expand', 'Tentar de novo', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:34', 'Sat, Jan 2', 'Wifi signal full.', 'Phone signal full.', 'Battery charging, 100 percent.', '100%']
+página ['I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)']
+ok    em segundo plano: tentar de novo 
+ok    em segundo plano: avisa de novo, sem repetir o texto 1
+ok    em segundo plano: marcar como lida tira da barra 
+processo 3674
+ok    morto antes de responder: a notificação traz Responder e Marcar como lida 
+ok    morto antes de responder: as duas mensagens aparecem 
+processo antes de responder nenhum
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Sofia Mar', '•', 'now', 'Alerted', 'saio 8h', 'Expand', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:35', 'Sat, Jan 2', 'Wifi signal full.', 'Phone signal full.', 'Battery charging, 100 percent.', '100%']
+ok    morto antes de responder: toca em Responder 
+ok    morto antes de responder: a resposta entra na notificação 
+ok    morto antes de responder: sem conta no aparelho, avisa que não foi e oferece de novo 3.7s
+['Internet, AndroidWifi', 'Internet', 'Bluetooth, On', 'Bluetooth', 'Flashlight, Camera in use', 'Flashlight', 'Do Not Disturb, Off', 'Do Not Disturb', 'Sofia Mar', '•', 'now', 'Alerted', 'Você:', 'Não enviada: ja vou', 'saio 8h', 'Expand', 'Tentar de novo', 'Responder', 'Marcar como lida', 'Silent', 'Android System', 'Expand', '2', 'AT Translated Set 2 keyboard configured', 'Keyboard layout set to English (US). Tap to change.', 'Serial console enabled', 'Performance is impacted. To disable, check bootloader.', 'Manage', 'Clear all', '6:35', 'Sat, Jan 2', 'Wifi signal full.', 'Phone signal full.', 'Battery charging, 100 percent.', '100%']
+página ['I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 3674): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)', 'I/chromium( 5204): [INFO:CONSOLE(12)] "Error: sem conta", source: https://soumoiss.github.io/Looply/a/0fc3e91a2d/responde.js (12)']
+ok    morto antes de responder: tentar de novo 
+ok    morto antes de responder: avisa de novo, sem repetir o texto 1
+ok    morto antes de responder: marcar como lida tira da barra 
+ok    outros avisos sem Responder 
+ok    tocar no aviso abre o Looply 
+ok    na frente ['topResumedActivity=ActivityRecord{32f60c2 u0 com.looply.app/com.soumoiss.looply.MainActivity t9}']
+ok    nenhuma queda 
+ok    nada travou --------- beginning of main
+E/ActivityManager(  559): Cannot find package for uid: 1013
+--------- beginning of system
+E/ActivityManager(  559): Unable to freeze binder for 3259: -11
+
+falhas: []
