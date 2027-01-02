@@ -672,9 +672,35 @@ var domino = {
     delete g.segredo.maos[u];
     return m.length;
   },
+  abre(g, menos) {
+    let dupla = -1, v = null;
+    for (const u of g.jogadores)
+      if (u !== menos) {
+        for (const [a, c] of g.segredo.maos[u] || [])
+          if (a === c && a > dupla) {
+            dupla = a;
+            v = u;
+          }
+      }
+    g.estado.saida = dupla < 0 ? null : dupla;
+    g.vez = v || (menos ? segue(g, menos) : g.vez);
+  },
   depois(g, x) {
+    if (x.cego)
+      return;
     if (g.estado.pontas)
       domino.adianta(g, x);
+    else
+      domino.abre(g);
+  },
+  pula(g, x) {
+    const { vez: u, estado: e } = g;
+    e.fez = { q: u, a: "passa" };
+    if (!e.pontas)
+      return domino.abre(g, u);
+    e.passou = [u];
+    g.vez = segue(g, u);
+    domino.adianta(g, x);
   }
 };
 var batalha = {
@@ -881,7 +907,8 @@ var gartic = {
     return 0;
   },
   depois(g, x) {
-    if (x.viraJa)
+    const e = g.estado;
+    if (x.viraJa || e.acertos.length && g.jogadores.every((y) => y === e.des || e.acertos.includes(y)))
       gartic.vira(g, x);
   }
 };
@@ -1045,6 +1072,7 @@ var entraMeio = (g, u, x) => {
   g.jogadores.push(u);
   M.entra(g, u, g.fora[u]);
   delete g.fora[u];
+  M.depois?.(g, x);
 };
 var sai = (g, u, x) => {
   g.fila = g.fila.filter((y) => y !== u);
@@ -1177,7 +1205,6 @@ function age(g, u, a, d, x) {
           g.estado.abertas = [];
         g.vez = segue(g, g.vez);
       }
-      MOTOR[g.tipo].depois?.(g, x);
       break;
     case "opcoes":
       if (g.criador !== u || g.status === "ativa" && g.tipo !== "cores")
