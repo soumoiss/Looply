@@ -3,6 +3,7 @@ import { S, $, $$, h, ic, view, go, paint, own, acts, sheet, menu, ask, toast, b
 import { get, rpc, upload, shrinkImage, removeFile, newId, loadPeople, ins, del } from "./api.js";
 import { usernameSheet, inviteSheet } from "./entrada.js";
 import { shareLink } from "./midia.js";
+import { trocaFoto } from "./retrato.js";
 const fold = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 export const alive = p => !p.username?.startsWith("deleted_");
 export const everyone = () => [...S.people.values()].filter(p => alive(p) && p.id !== S.me.id).sort((a, b) => nameOf(a).localeCompare(nameOf(b), "pt"));
@@ -37,9 +38,9 @@ view("conexoes", (el, { id, k }) => { let l = null; own(el, { f: async i => { co
 
 // ---------- editar ----------
 view("editar", (el, _, ctx) => {
-  let av = null; const me = () => S.me; own(el, { photo: async (v, b) => menu(b, [{ t: "Escolher foto", i: "photo", f: () => take() }, { t: "Tirar foto", i: "camera", f: () => take("user") }, me().avatar_path && { t: "Remover", i: "trash", red: true, f: async () => { await rpc("v9_save_self_avatar", { p_previous_avatar: me().avatar_path, p_next_avatar: null }); await loadPeople(); changed(); draw(); } }]), at: () => usernameSheet(async () => { await loadPeople(); changed(); draw(); }), senha: async () => (await import("./ajustes.js")).senha(),
+  let av = null; const me = () => S.me; own(el, { photo: async (v, b) => menu(b, [{ t: "Escolher foto", i: "photo", f: () => take() }, { t: "Tirar foto", i: "camera", f: () => take("user") }]), at: () => usernameSheet(async () => { await loadPeople(); changed(); draw(); }), senha: async () => (await import("./ajustes.js")).senha(),
     save: async (v, f) => { const p = me(); await rpc("v3_save_self_profile", { p_display_name: f.n.value.trim(), p_bio: f.b.value.trim(), p_profile_visibility: p.profile_visibility || "members", p_playlist_url: p.playlist_url || null, p_previous_avatar: p.avatar_path || null, p_replace_avatar: false, p_next_avatar: null }); await loadPeople(); changed(); toast("Salvo"); back(); } });
-  const take = async cam => { const [f] = await pick("image/*", { camera: cam }); if (!f) return; const { cropSheet } = await import("./camera.js"); const b = await cropSheet(f, { ratio: 1, round: true, size: 640 }); if (!b) return; const path = `avatars/${S.me.id}/${newId()}.jpg`, old = S.me.avatar_path; await upload("looply-avatars", path, b); await rpc("v9_save_self_avatar", { p_previous_avatar: old || null, p_next_avatar: path }); if (old) removeFile("looply-avatars", old); await loadPeople(); changed(); draw(); toast("Foto trocada"); };
+  const take = async cam => { if (await trocaFoto(cam)) { draw(); toast("Foto trocada"); } };
   const draw = () => paint(el, h`<form data-s="save" class="fill">${bar("Editar", h`<button class="pill ac">Salvar</button>`)}<div class="scroll"><button type="button" class="ed-a" data-a="photo" aria-label="Trocar foto">${avatar(me(), 118)}<i class="round glass">${ic("camera_fill")}</i></button><div class="rows"><label class="row"><span class="lb">Nome</span><input class="inl" name="n" maxlength="60" value="${me().display_name}" required></label><button type="button" class="row" data-a="at"><span class="lb">@</span><span class="t">${me().username}</span>${ic("chevron_right", "chev")}</button><label class="row"><span class="lb">Bio</span><input class="inl" name="b" maxlength="140" value="${me().bio || ""}"></label><button type="button" class="row" data-a="senha"><span class="lb">Senha</span><span class="t">••••••••</span>${ic("chevron_right", "chev")}</button></div></div></form>`); draw();
   return { sujo: () => { const f = $("form", el); return Boolean(f) && (f.n.value.trim() !== (me().display_name || "").trim() || f.b.value.trim() !== (me().bio || "").trim()); } };
 }, { cls: "group" });
