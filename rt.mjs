@@ -1307,6 +1307,7 @@ class Mesas {
     this.kv = sala.ctx.storage.kv;
     this.m = new Map;
     this.ult = new Map;
+    this.foi = new Set;
     this.tr = null;
     this.sujo = new Set(this.kv.get("sujo") || []);
     this.vez = this.kv.get("vez") || {};
@@ -1331,7 +1332,7 @@ class Mesas {
     return {
       agora,
       direta: this.s.gente().kind === "direct",
-      perto: (k) => on.has(k) || agora - vi(k) < 2500,
+      perto: (k) => on.has(k) || !this.foi.has(j + k) && agora - vi(k) < 2500,
       presente: (k) => on.has(k) || agora - Math.max(vi(k), g?.iniciada || 0) < GRACA,
       palavra,
       novaTela: () => {
@@ -1351,15 +1352,19 @@ class Mesas {
       if (!so || w === so)
         this.s.envia(w, { type: "mesa", j, g: g ? { ...visto(g, a.userId, agora), on } : null, on, ...this.q?.ws === w ? { n: this.q.n } : {} });
   }
-  olha(ws, a, j) {
+  olha(ws, a, j, foi) {
     const antes = a.j;
     a.j = GENTE[j] ? j : null;
     ws.serializeAttachment(a);
-    if (antes && antes !== a.j)
+    if (antes && antes !== a.j) {
+      if (foi || a.j)
+        this.foi.add(antes + a.userId);
       this.saiu(a.userId, antes);
+    }
     if (!a.j)
       return;
     this.ult.delete(j + a.userId);
+    this.foi.delete(j + a.userId);
     this.s.envia(ws, { type: "papos", j, l: this.kv.get("papo:" + j) || [] });
     if (j === "gartic")
       this.desenho(ws);
@@ -1505,7 +1510,7 @@ class Mesas {
   recebe(ws, a, m) {
     switch (m.type) {
       case "olha":
-        return this.olha(ws, a, String(m.j || ""));
+        return this.olha(ws, a, String(m.j || ""), m.foi);
       case "mesa": {
         const j = a.j || String(m.j || ""), marca = typeof m.s === "string" && m.s.length < 40 ? m.s + "." + m.n : "";
         try {
