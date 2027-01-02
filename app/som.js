@@ -15,6 +15,8 @@ export const MIC = { echoCancellation: true, noiseSuppression: true, autoGainCon
 export const ICE = () => [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }, ...(window.LOOPLY_CONFIG?.rtcIceServers || [])];
 // sem folga guardada: o que chega toca na hora
 export const semFolga = pc => { for (const r of pc.getReceivers()) try { const v = r.track.kind === "video"; if ("jitterBufferTarget" in r) r.jitterBufferTarget = v ? 0 : 40; else if ("playoutDelayHint" in r) r.playoutDelayHint = v ? 0 : .04; } catch {} };
+// há quanto tempo não chega som de alguém: na troca de Wi-Fi para a internet do celular a ligação direta emudece sem avisar
+export const parado = (p, n = performance.now()) => { const f = p.pc.getReceivers?.().find(x => x.track.kind === "audio")?.getSynchronizationSources?.()[0]; if (f && f.rtpTimestamp !== p.rt) { p.rt = f.rtpTimestamp; p.rv = n; } const q = p.rt === undefined ? 0 : n - p.rv; p.nivel = q < 700 && f?.audioLevel || 0; return q; };
 // Alguns celulares entregam o microfone ligado, mas mudo. Se em alguns segundos não vier nenhum som, nem chiado, ele é aberto de outro jeito.
 const JEITOS = [{ audio: true }, { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }];
 export async function micVivo(pc, loc, estado) {

@@ -1,5 +1,6 @@
 // Base do aplicativo: desenho de telas, navegação em pilha, folhas, menus e gestos.
 import { ICONS } from "./icones.js";
+ICONS.recolhe = '<path fill-rule="evenodd" d="M13 12h30a7 7 0 0 1 7 7v18a7 7 0 0 1-7 7H13a7 7 0 0 1-7-7V19a7 7 0 0 1 7-7zm0 3.800a3.200 3.200 0 0 0-3.200 3.200v18a3.200 3.200 0 0 0 3.200 3.200h30a3.200 3.200 0 0 0 3.200-3.200V19a3.200 3.200 0 0 0-3.200-3.200z"/><rect x="27" y="27" width="15.500" height="9.500" rx="2.500"/>';
 export const BASE = new URL("./", import.meta.url).href;
 export const S = { feat: {},  me: null, admin: false, people: new Map(), tab: "inicio" };
 export const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
@@ -70,7 +71,7 @@ const find = (el, n) => { for (let e = el; e; e = e.parentElement) if (e._acts?.
 export const run = (attr, el, e) => { const [n, ...r] = attr.split(":"); const f = find(el, n); if (f) Promise.resolve(f(r.join(":"), el, e)).catch(oops); };
 export const oops = e => { console.warn(e); toast(MSG[e?.message] || (/fetch|network/i.test(e?.message) ? "Sem conexão" : "Não deu certo"), "exclamationmark_triangle"); };
 export const MSG = { username_taken: "Esse @ já existe", username_locked: "Você trocou o @ há pouco tempo", username_invalid: "Use letras, números, ponto ou _", invite_invalid: "Convite inválido", password_short: "Senha com 8 letras ou mais", name_required: "Escreva o nome", grande: "Arquivo grande demais", file_not_allowed: "Este tipo de arquivo não vai", envio: "O envio falhou", network: "Sem conexão", invites_disabled: "Convites pausados", conversation_blocked: "Conversa bloqueada", message_blocked_by_word_filter: "Mensagem não permitida" };
-let mute = 0;
+let mute = 0; export const semToque = (ms = 350) => { mute = Date.now() + ms; }; // depois de arrastar, o clique que sobra não vale
 document.addEventListener("click", e => { if (Date.now() < mute) { e.preventDefault(); e.stopPropagation(); return; } const b = e.target.closest?.("[data-a]"); if (b && !b.disabled) { run(b.dataset.a, b, e); } }, true);
 document.addEventListener("submit", e => { const f = e.target.closest("[data-s]"); if (f) { e.preventDefault(); run(f.dataset.s, f, e); } });
 document.addEventListener("input", e => { const f = e.target.closest?.("[data-i]"); if (f) run(f.dataset.i, f, e); });

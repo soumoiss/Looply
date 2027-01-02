@@ -141,14 +141,14 @@ export function destino(data){
     case "post": case "reel": case "like": case "comment": return r?"#/p/"+r:"#/atividade";
     case "gallery": return "#/galeria";
     case "follow": return r?"#/u/"+r:"#/atividade";
-    case "game": return c?"#/c/"+c:"#/chat";
+    case "game": return c?data.game?"#/partida/"+c+"/"+data.game:"#/c/"+c:"#/chat";
     default: return "#/atividade";
   }
 }
 export async function sendWeb(env,assinatura,data,{sendFetch=fetch}={}){
   if(!env.VAPID_PUBLIC_KEY||!env.VAPID_PRIVATE_KEY)return null;
   const a=JSON.parse(assinatura),u=new URL(a.endpoint); if(u.protocol!=="https:")return null;
-  const corpo=await cifraWeb(JSON.stringify({title:data.title,body:data.body,kind:data.kind,url:destino(data),tag:data.conversationId?(data.kind==="call"?"liga-":"c-")+data.conversationId:undefined,actorId:data.actorId}),a.p256dh,a.auth);
+  const corpo=await cifraWeb(JSON.stringify({title:data.title,body:data.body,kind:data.kind,url:destino(data),tag:data.conversationId?(data.kind==="call"?"liga-":data.kind==="game"?"jogo-":"c-")+data.conversationId:undefined,actorId:data.actorId}),a.p256dh,a.auth);
   return sendFetch(a.endpoint,{method:"POST",headers:{authorization:await vapid(env,u.origin),"content-encoding":"aes128gcm","content-type":"application/octet-stream",ttl:data.kind==="call"?"30":"86400",urgency:"high"},body:corpo});
 }
 
@@ -180,10 +180,6 @@ AND NOT EXISTS (
 )
 ORDER BY created_at ASC LIMIT 80
 `;
-const directChatSql=pendingSql
-  .replace("WHERE created_at > now()-interval '2 hours'",
-    "WHERE created_at > now()-interval '90 seconds' AND events.source='chat' "+
-    "AND events.resource_id=$1::uuid");
 const directCallSql=pendingSql
   .replace("WHERE created_at > now()-interval '2 hours'",
     "WHERE created_at > now()-interval '35 seconds' AND events.source='incoming-call' "+
@@ -222,6 +218,64 @@ function kindFor(row){
   if(kind==="music_dedication")return "dedication";
   if(["comment","reply","post","post_like","like","reel","story","mention","call"].includes(kind))return kind==="post_like"?"like":kind;
   return "activity";
+}
+// Um aviso para um aparelho. Nunca registra endereço de aparelho nem texto de mensagem.
+async function entregaUm(env,item,data,{query,accessToken,sendFetch}){
+  const morto=()=>query(env,"SELECT public.v63_push_morto($1::uuid) AS saiu",[String(item.token_id)]).catch(()=>{});
+  if(item.tipo==="web"){
+    const r=await sendWeb(env,item.fcm_token,data,{sendFetch}).catch(()=>null);
+    // endereço cancelado pelo navegador: sai da lista
+    if(r&&(r.status===404||r.status===410))await morto();
+    return Boolean(r?.ok);
+  }
+  const message={token:item.fcm_token,data,android:{priority:"HIGH",ttl:data.kind==="call"?"30s":"86400s"}};
+  for(let vez=0;vez<2;vez++){
+    try{
+      const response=await sendFetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FCM_PROJECT_ID)+"/messages:send",{
+        method:"POST",headers:{authorization:"Bearer "+accessToken,"content-type":"application/json"},body:JSON.stringify({message})
+      });
+      if(response.ok)return true;
+      // Log a Firebase error category only; never log destination tokens
+      // or message bodies, even when Google includes them in a response.
+      const detail=await response.json().catch(()=>null),status=String(detail?.error?.status||"unknown").slice(0,48);
+      console.warn("Looply FCM delivery rejected",response.status,/^[A-Z_]+$/.test(status)?status:"unknown");
+      // aplicativo desinstalado ou endereço trocado: o Google avisa, e ele sai da lista
+      if(response.status===404&&JSON.stringify(detail||"").includes("UNREGISTERED")){await morto();return false;}
+      if(response.status<500&&response.status!==429)return false;
+    }catch{console.warn("Looply FCM network unavailable");}
+    if(!vez)await new Promise(r=>setTimeout(r,300));
+  }
+  return false;
+}
+// ---------- avisos que a linha direta pede pela ligação interna entre os dois serviços ----------
+// O texto, o nome e quem pode receber saem sempre do banco: quem pede só diz qual é a mensagem.
+const limpo=(t,n)=>String(t||"").replace(/\s+/g," ").trim().slice(0,n),lista=l=>"{"+(Array.isArray(l)?l:[]).filter(x=>UUID.test(x)).slice(0,260).join(",")+"}";
+async function entregaTudo(env,rows,monta,{source=null,query=neonQuery,accessTokenProvider=googleAccessToken,sendFetch=fetch}={}){
+  if(!rows.length)return {eligible:0,sent:0,failed:0};
+  const accessToken=rows.some(r=>r.tipo!=="web")?await accessTokenProvider(env):"",falhou=[]; let sent=0;
+  // o plano gratuito permite 50 pedidos por vez: o que passar disso fica para a próxima rodada
+  await Promise.all(rows.map(async(r,i)=>{if(i<42&&await entregaUm(env,r,monta(r),{query,accessToken,sendFetch}))sent++;else falhou.push([r.event_id,r.token_id]);}));
+  if(source&&falhou.length)await query(env,"SELECT public.v71_push_falhou($1,$2::jsonb) AS n",[source,JSON.stringify(falhou)]).catch(()=>{});
+  return {eligible:rows.length,sent,failed:falhou.length};
+}
+const quando=t=>{const d=new Date(t);return Number.isNaN(d.valueOf())?{}:{occurredAt:d.toISOString()};};
+export async function avisaChat(env,{id,de=null,pula=[]}={},o={}){
+  if(!UUID.test(id||"")||de!==null&&!UUID.test(de||""))return {eligible:0,sent:0,failed:0};
+  const rows=await (o.query||neonQuery)(env,"SELECT * FROM public.v71_push_chat($1::uuid,$2::uuid,$3::uuid[])",[id,de,lista(pula)]);
+  return entregaTudo(env,rows,r=>{const sala=limpo(r.sala,48),voz=r.kind==="voice";return {kind:voz?"voice":"message",conversationId:String(r.conversation_id),actorId:String(r.actor_id),resourceId:id,...quando(r.created_at),title:sala?r.actor_name+" · "+sala:String(r.actor_name),body:voz?"Enviou uma mensagem de voz":limpo(r.message_preview,140)||"Enviou uma mensagem"};},{...o,source:"chat"});
+}
+export async function avisaLiga(env,{c,de}={},o={}){
+  if(!UUID.test(c||"")||!UUID.test(de||""))return {eligible:0,sent:0,failed:0};
+  const rows=await (o.query||neonQuery)(env,"SELECT * FROM public.v71_push_liga($1::uuid,$2::uuid)",[c,de]);
+  return entregaTudo(env,rows,r=>{const sala=limpo(r.sala,48),video=r.modo==="video",nome=sala?r.actor_name+" · "+sala:String(r.actor_name);return {kind:"call",conversationId:c,actorId:de,...quando(r.created_at),title:"Chamada de "+(video?"vídeo":"voz"),callerName:nome,callMode:video?"video":"audio",...(sala?{group:"1"}:{}),body:nome+" está ligando por "+(video?"vídeo":"voz")};},{...o,source:"incoming-call"});
+}
+export async function avisaJogo(env,{c,de,para,corpo,marca}={},o={}){
+  if(!UUID.test(c||"")||!UUID.test(de||""))return {eligible:0,sent:0,failed:0};
+  const rows=await (o.query||neonQuery)(env,"SELECT * FROM public.v71_push_jogo($1::uuid,$2::uuid,$3::uuid[])",[c,de,lista(para)]);
+  return entregaTudo(env,rows,r=>({kind:"game",conversationId:c,actorId:de,...(/^[a-z0-9]{3,12}$/.test(marca||"")?{game:marca}:{}),...quando(Date.now()),title:String(r.actor_name),body:limpo(corpo,120)||"Chamou você para jogar"}),o);
+}
+export async function guardaMesa(env,p,{query=neonQuery}={}){
+  const r=await query(env,"SELECT public.v71_mesa_grava($1::jsonb) AS ok",[JSON.stringify(p)]); return r[0]?.ok===true;
 }
 // Inject transports only from unit tests; production uses the actual Neon
 // HTTP SQL API and Google OAuth/FCM endpoints.
@@ -315,34 +369,7 @@ export async function deliverNotifications(env,{
       kind==="call"?data.callerName+" está ligando por "+(callMode==="video"?"vídeo":"voz"):
       preview|| (item.source==="admin_event"&&happenedLabel?action+" · "+happenedLabel:action);
     // All other notification kinds retain generic actions without private text.
-    let ok=false;
-    if(item.tipo==="web"){
-      const r=await sendWeb(env,item.fcm_token,data,{sendFetch}).catch(()=>null);
-      ok=Boolean(r?.ok);
-      // endereço cancelado pelo navegador: sai da lista
-      if(r&&(r.status===404||r.status===410))await query(env,"SELECT public.v63_push_morto($1::uuid) AS saiu",[values[2]]).catch(()=>{});
-    }else{
-    const message={token:item.fcm_token,data,
-        android:{priority:"HIGH",
-          ttl:kind==="call"?"30s":"86400s"}};
-      try{
-        const response=await sendFetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FCM_PROJECT_ID)+"/messages:send",{
-          method:"POST",headers:{authorization:"Bearer "+accessToken,"content-type":"application/json"},
-          body:JSON.stringify({message})
-        });
-        ok=response.ok;
-        // Tokens are opaque. Do not log the response body or a token.
-        if(!ok) {
-          // Log a Firebase error category only; never log destination tokens
-          // or message bodies, even when Google includes them in a response.
-          const detail=await response.json().catch(()=>null);
-          const status=String(detail?.error?.status||"unknown").slice(0,48);
-          console.warn("Looply FCM delivery rejected",response.status,/^[A-Z_]+$/.test(status)?status:"unknown");
-          // aplicativo desinstalado ou endereço trocado: o Google avisa, e ele sai da lista
-          if(response.status===404&&JSON.stringify(detail||"").includes("UNREGISTERED"))await query(env,"SELECT public.v63_push_morto($1::uuid) AS saiu",[values[2]]).catch(()=>{});
-        }
-      }catch{console.warn("Looply FCM network unavailable");}
-    }
+    const ok=await entregaUm(env,item,data,{query,accessToken,sendFetch});
     await query(env,doneSql,[...values,ok?"sent":"failed"]);
     if(ok)sent++;else failed++;
     }));
@@ -401,7 +428,7 @@ export async function dispatchImmediateCall(env,{
 // Chat message push does not wait for the hourly cron. JWT identity,
 // message age, sender and notification creation are all checked in Neon.
 export async function dispatchImmediateChat(env,{
-  request,authFetch=fetch,deliver=deliverNotifications
+  request,authFetch=fetch,deliver=avisaChat
 }={}){
   const cors={"access-control-allow-origin":CALL_ORIGIN,
     "access-control-allow-methods":"POST,OPTIONS",
@@ -435,7 +462,7 @@ export async function dispatchImmediateChat(env,{
   const verified=await response.json().catch(()=>null);
   if(verified!==messageId)return Response.json({error:"message_not_available"},{status:409,headers:cors});
   try{
-    const result=await deliver(env,{pendingQuerySql:directChatSql,pendingQueryParams:[messageId]});
+    const result=await deliver(env,{id:messageId});
     return Response.json({accepted:result.sent,failed:result.failed},{headers:cors});
   }catch(error){
     console.warn("Looply immediate chat push unavailable",error?.name||"network");

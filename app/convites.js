@@ -1,60 +1,53 @@
-// Convite de jogo: aparece na tela em que a pessoa estiver, para aceitar ou recusar. Quem chamou é levado ao jogo quando aceitam.
-import { S, $, h, paint, node, own, onChange, person, avatar, nameOf, toast, oops, buzz, top } from "./core.js";
-import { rpc, loadPeople } from "./api.js";
-import { NOMES, arte, abre } from "./partidas.js";
+// Convites de jogo: aparecem na tela em que a pessoa estiver, para aceitar ou recusar. Também chegam aqui os pedidos para entrar, as respostas e o "sua vez".
+import { S, $, h, paint, node, own, person, avatar, nameOf, toast, oops, buzz, top, banner, avisaTelas } from "./core.js";
+import { rpc, loadPeople, escuta, envia, naLinha, agoraS } from "./api.js";
+import { rooms } from "./chat.js"; import { NOMES, arte, abre } from "./partidas.js";
 
-const CHAVE = "looply.convites"; // os meus convites que ainda não tiveram resposta
-const le = () => { try { return new Set(JSON.parse(localStorage.getItem(CHAVE)) || []); } catch { return new Set(); } };
-const grava = s => { try { localStorage.setItem(CHAVE, JSON.stringify([...s].slice(-20))); } catch {} };
-let el = null, chamados = [], aceitos = [], indo = false, denovo = false; const feitos = new Set();
-
-const primeiro = u => nameOf(person(u)).split(" ")[0];
+let el = null, fila = [], indo = false, denovo = false, seq = 0; const feitos = new Map(), respostas = new Map();
+const pri = u => nameOf(person(u)).split(" ")[0], chave = x => x.k + x.id + (x.k === "pedido" ? x.de : "");
 const noJogo = x => { const t = top(); return t?.kind === "screen" && (t.name === "partida" ? t.p.id === x.c && t.p.tipo === x.tipo : t.name === x.tipo && t.p.id === x.c); };
-// criando, assistindo, escrevendo ou em chamada: não arranca a pessoa de onde está
-const ocupada = () => ["camera", "editor", "publicar", "escrever", "carta", "viewer", "stories", "filme"].includes(top()?.name) || Boolean(document.querySelector("#over .veil, .call:not(.mini), .rtr")) || Boolean(document.activeElement?.matches("input, textarea, [contenteditable]"));
+// criando, assistindo, escrevendo, jogando ou em chamada: não arranca a pessoa de onde está
+const ocupada = () => ["camera", "editor", "publicar", "escrever", "carta", "viewer", "stories", "filme"].includes(top()?.name) || Boolean(document.querySelector("#over .veil, .call:not(.mini), .rtr, .jogo.on")) || Boolean(document.activeElement?.matches("input, textarea, [contenteditable]"));
+// já respondido não volta; chamada nova para o mesmo jogo, sim
+const vale = x => !(feitos.get(chave(x)) >= x.em) && agoraS() - x.em < (x.k === "convite" ? 18e5 : 3e5), daCasa = m => rooms.find(r => r.id === m.c)?.members.includes(m.u);
 
-function respondeu(x) {
-  if (x.s === "recusado" && x.por) return toast(`${primeiro(x.por)} recusou`, "xmark");
-  if (x.s !== "aceito") return;
-  if (noJogo(x)) return;
-  if (ocupada()) { aceitos.push({ ...x }); return; }
-  toast(`${primeiro(x.por)} aceitou`); abre(x.c, x.tipo);
-}
+// fala com a mesa sem precisar abrir o jogo
+const pede = (c, j, a, d) => new Promise((ok, erro) => { const n = ++seq; if (!envia({ type: "mesa", n, c, j, a, d })) return erro(Error("network")); const t = setTimeout(() => { respostas.delete(n); erro(Error("network")); }, 7000); respostas.set(n, m => { clearTimeout(t); m.e ? erro(Object.assign(Error(m.e), { recusa: true })) : ok(); }); });
+escuta("mesa-r", m => { respostas.get(m.n)?.(m); respostas.delete(m.n); });
+let lt = 0; const lista = () => { clearTimeout(lt); lt = setTimeout(() => avisaTelas("jogos"), 900); };
+escuta("jogo", m => {
+  if (!S.me || !NOMES[m.j] || !daCasa(m)) return; const x = { k: "", id: m.id, tipo: m.j, c: m.c, de: m.u, em: agoraS() }, aqui = noJogo(x); lista();
+  if (m.k === "convite") { fila = fila.filter(y => !(y.k === "convite" && y.c === x.c && y.tipo === x.tipo)); if (!aqui) poe({ ...x, k: "convite" }); }
+  else if (m.k === "pediu") { if (!aqui) poe({ ...x, k: "pedido" }); } else if (m.k === "aceitou") { if (!aqui) poe({ ...x, k: "aceitou" }); } else if (m.k === "entrou") { if (!aqui) poe({ ...x, k: "entrou" }); }
+  else if (m.k === "recusou") toast(`${pri(m.u)} recusou`, "xmark"); else if (m.k === "negou") { if (!aqui) toast(`${pri(m.u)} não aceitou agora`, "xmark"); }
+  else if (m.k === "vez" && !aqui && !m.de2 && !ocupada()) banner(person(m.u), NOMES[m.j], "Sua vez", () => abre(m.c, m.j));
+});
+const poe = x => { if (!vale(x) || fila.some(y => chave(y) === chave(x))) return; fila.push(x); buzz([30, 60, 30]); desenha(); };
 
+// ao abrir o aplicativo: convites que chegaram com ele fechado
 export async function verConvites() {
-  if (!S.me) return tira();
-  if (indo) { denovo = true; return; } indo = true;
+  if (!S.me) return tira(); if (indo) { denovo = true; return; } indo = true;
   try {
-    const r = await rpc("v70_convites"); if (!S.me) return tira();
-    if ([...(r.para_mim || []).map(x => x.de), ...(r.meus || []).map(x => x.por)].some(u => u && !S.people.has(u))) await loadPeople().catch(() => {});
-    const novos = (r.para_mim || []).filter(x => !feitos.has(x.id)); if (novos.some(x => !chamados.some(y => y.id === x.id))) buzz([30, 60, 30]); chamados = novos;
-    const espero = le();
-    for (const x of r.meus || []) { if (x.s === "espera") espero.add(x.id); else if (espero.delete(x.id)) respondeu(x); }
-    grava(espero); desenha();
+    const r = await rpc("v70_convites"); if (!S.me) return tira(); const l = (r.para_mim || []).map(x => ({ k: "convite", id: x.id, tipo: x.tipo, c: x.c, de: x.de, em: Date.parse(x.em) || agoraS() }));
+    if (l.some(x => x.de && !S.people.has(x.de))) await loadPeople().catch(() => {}); fila = fila.filter(x => x.k !== "convite" || agoraS() - x.em < 15000 || l.some(y => y.id === x.id)); for (const x of l) if (!noJogo(x)) poe(x); desenha();
   } catch (e) { console.warn(e); } finally { indo = false; if (denovo) { denovo = false; setTimeout(verConvites, 300); } }
 }
 
-const tira = () => { el?.remove(); el = null; chamados = []; aceitos = []; };
+const tira = () => { el?.remove(); el = null; fila = []; }, atual = () => { fila = fila.filter(vale); return fila.find(x => !noJogo(x) && (x.k === "convite" || !ocupada())); };
+const DIZ = { convite: "está convidando você para jogar", pedido: "quer jogar", aceitou: "aceitou jogar", entrou: "aceitou você no" };
 function desenha() {
-  // quem já está olhando para a sala desse convite responde ali mesmo
-  const x = aceitos[0] || chamados.find(y => !noJogo(y));
-  if (!x || document.querySelector(".rtr")) { el?.remove(); el = null; return; }
-  if (!el) { el = node(`<div class="cvt" role="alertdialog" aria-label="Convite de jogo"></div>`); document.body.append(el); own(el, { aceita: () => responde(true), recusa: () => responde(false), joga: () => { const a = aceitos.shift(); desenha(); if (a) abre(a.c, a.tipo); }, depois: () => { aceitos.shift(); desenha(); } }); let y = null; const solta = () => { y = null; }; el.addEventListener("pointerdown", e => { y = e.clientY; e.target.setPointerCapture?.(e.pointerId); }); el.addEventListener("pointerup", solta); el.addEventListener("pointercancel", solta); el.addEventListener("pointermove", e => { if (y !== null && y - e.clientY > 30) { y = null; adia(); } }); }
-  const meu = Boolean(x.s), u = meu ? x.por : x.de;
-  paint(el, h`<div class="cvt-c glass solid" data-k="${x.id}">${avatar(person(u), 48)}<span class="t"><b>${nameOf(person(u))}</b><small>${meu ? "aceitou jogar" : "está convidando você para jogar"} ${x.tipo === "velha" ? "Jogo da Velha" : NOMES[x.tipo]}</small></span><span class="cvt-j">${arte(x.tipo)}</span><div class="cvt-b">${meu ? h`<button class="btn soft" data-a="depois">Depois</button><button class="btn" data-a="joga">Jogar</button>` : h`<button class="btn soft" data-a="recusa">Recusar</button><button class="btn" data-a="aceita">Aceitar</button>`}</div></div>`);
+  const x = atual(); if (!x || document.querySelector(".rtr")) { el?.remove(); el = null; if (fila.length) { clearTimeout(desenha.t); desenha.t = setTimeout(desenha, 2500); } return; }
+  if (!el) { el = node(`<div class="cvt" role="alertdialog" aria-label="Convite de jogo"></div>`); document.body.append(el); own(el, { sim: () => responde(true), nao: () => responde(false) }); let y = null; const solta = () => { y = null; }; el.addEventListener("pointerdown", e => { y = e.clientY; }); el.addEventListener("pointerup", solta); el.addEventListener("pointercancel", solta); el.addEventListener("pointermove", e => { if (y !== null && y - e.clientY > 30) { y = null; adia(); } }); }
+  const resp = x.k === "convite" || x.k === "pedido"; paint(el, h`<div class="cvt-c glass solid" data-k="${chave(x)}">${avatar(person(x.de), 48)}<span class="t"><b>${nameOf(person(x.de))}</b><small>${DIZ[x.k]} ${x.tipo === "velha" ? "Jogo da Velha" : NOMES[x.tipo]}</small></span><span class="cvt-j">${arte(x.tipo)}</span><div class="cvt-b">${resp ? h`<button class="btn soft" data-a="nao">Recusar</button><button class="btn" data-a="sim">Aceitar</button>` : h`<button class="btn soft" data-a="nao">Depois</button><button class="btn" data-a="sim">Jogar</button>`}</div></div>`);
 }
-
 // arrastou o cartão para cima: sai da frente sem responder (o jogo continua esperando na aba Jogos)
-function adia() { if (aceitos.length) aceitos.shift(); else { const x = chamados.find(y => !noJogo(y)); if (x) { feitos.add(x.id); chamados = chamados.filter(y => y !== x); } } desenha(); }
-
-async function responde(aceita) {
-  const x = chamados.find(y => !noJogo(y)); if (!x) return; feitos.add(x.id); chamados = chamados.filter(y => y !== x); desenha();
+function adia() { const x = atual(); if (x) feitos.set(chave(x), agoraS()); desenha(); }
+async function responde(sim) {
+  const x = atual(); if (!x) return; feitos.set(chave(x), agoraS()); fila = fila.filter(y => y !== x); desenha(); buzz(8);
   try {
-    const r = await rpc("v70_responde", { p_id: x.id, p_tipo: x.tipo, p_aceita: aceita });
-    if (aceita) { if (!r.ok) toast("Esse convite já acabou", "xmark"); else if (!noJogo(x)) abre(x.c, x.tipo); }
-  } catch (e) { feitos.delete(x.id); oops(e); verConvites(); }
+    if (x.k === "pedido") return await pede(x.c, x.tipo, sim ? "aceita" : "nega", x.de); if (x.k !== "convite") return sim ? abre(x.c, x.tipo) : null;
+    if (!naLinha()) return sim ? abre(x.c, x.tipo, "entra") : await rpc("v70_responde", { p_id: x.id, p_tipo: x.tipo, p_aceita: false }).catch(() => {});
+    if (!sim) return await pede(x.c, x.tipo, "recusa"); const p = pede(x.c, x.tipo, "entra"); abre(x.c, x.tipo); await p;
+  } catch (e) { if (!e.recusa) { if (x.k !== "convite") { feitos.delete(chave(x)); oops(e); } return; } if (sim && e.message !== "dentro") toast(x.k === "pedido" ? "A partida já acabou" : "Esse convite já acabou", "xmark"); } finally { lista(); }
 }
-
-onChange(() => verConvites(), "jogos"); // só quando algo de jogo muda: nada de consulta à toa
-addEventListener("looply:push", () => verConvites());
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") verConvites(); });
+addEventListener("looply:push", () => verConvites()); let vt = 0; document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || Date.now() - vt < 6e4) return; vt = Date.now(); verConvites(); }); setInterval(() => fila.length && desenha(), 20000);

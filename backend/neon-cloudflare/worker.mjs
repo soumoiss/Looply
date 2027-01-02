@@ -75,7 +75,7 @@ export default {
     }
     try {
       const upstream = await fetch(api + "/" + route.endpoint, {
-        method: "GET", redirect: "error",
+        method: "GET", redirect: "manual",
         headers: { authorization: bearer, accept: "application/json" },
         signal: AbortSignal.timeout(8000)
       });

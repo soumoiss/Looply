@@ -9,6 +9,27 @@ self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url), b = new URL(self.registration.scope); if (!COPIA || r.method !== "GET" || u.origin !== b.origin || !u.pathname.startsWith(b.pathname) || !NO_AR.test(u.pathname.slice(b.pathname.length))) return;
   e.respondWith(r.mode === "navigate" ? fetch(u.href, { cache: "no-cache" }).then(x => x.ok ? x : fetch(b.href, { cache: "no-cache" })) : fetch(r));
 });
+// O código de cada versão mora na própria pasta e nunca muda: depois da primeira vez ele sai do aparelho, na hora, e o aplicativo abre até sem internet.
+const CODIGO = "looply-codigo", BASE = new URL(self.registration.scope), PASTA = /^a\/([0-9a-f]{10})\/./, dentro = u => u.origin === BASE.origin && u.pathname.startsWith(BASE.pathname) ? u.pathname.slice(BASE.pathname.length) : null;
+const qual = t => /\ba\/([0-9a-f]{10})\//.exec(t || "")?.[1] || "";
+async function peca(e) {
+  const k = e.request.url.split(/[?#]/)[0], c = await caches.open(CODIGO).catch(() => null), tem = await c?.match(k).catch(() => null); if (tem) return tem;
+  const x = await fetch(e.request); if (c && x.status === 200 && x.type === "basic") e.waitUntil(c.put(k, x.clone()).catch(() => {})); return x;
+}
+// a porta de entrada vem da rede, para trazer a versão nova; se a internet não responder logo, abre a que está guardada
+async function porta(e) {
+  const c = await caches.open(CODIGO).catch(() => null), tem = await c?.match(BASE.href).catch(() => null), rede = fetch(e.request).then(x => { if (c && x.status === 200 && x.type === "basic") e.waitUntil(guardaPorta(c, x.clone()).catch(() => {})); return x; });
+  if (!tem) return rede; e.waitUntil(rede.catch(() => {})); return Promise.race([rede.then(x => x.ok ? x : tem.clone(), () => tem.clone()), new Promise(ok => setTimeout(() => ok(tem.clone()), 1800))]);
+}
+async function guardaPorta(c, x) {
+  const v = qual(await x.clone().text()); if (!v) return; const antes = qual(await (await c.match(BASE.href))?.text()); await c.put(BASE.href, x); if (antes === v) return;
+  for (const q of await c.keys()) { const m = PASTA.exec(dentro(new URL(q.url)) || ""); if (m && m[1] !== v && m[1] !== antes) await c.delete(q); }
+}
+self.addEventListener("fetch", e => {
+  const r = e.request, p = dentro(new URL(r.url)); if (COPIA || r.method !== "GET" || p === null || r.headers.has("range")) return; if (PASTA.test(p)) e.respondWith(peca(e)); else if (r.mode === "navigate" && (p === "" || p === "index.html")) e.respondWith(porta(e));
+});
+// o que a primeira visita já carregou também fica guardado
+self.addEventListener("message", e => { if (e.data?.t !== "guarda" || !Array.isArray(e.data.l)) return; e.waitUntil((async () => { const c = await caches.open(CODIGO); if (!await c.match(BASE.href)) { const x = await fetch(BASE.href); if (x.ok) await guardaPorta(c, x); } for (const u of e.data.l.slice(0, 160)) { const k = String(u).split(/[?#]/)[0]; if (!PASTA.test(dentro(new URL(k)) || "") || await c.match(k)) continue; const x = await fetch(k).catch(() => null); if (x?.status === 200 && x.type === "basic") await c.put(k, x); } })().catch(() => {})); });
 // conteúdo compartilhado por outros aplicativos com o Looply instalado
 async function receber(req) {
   try {

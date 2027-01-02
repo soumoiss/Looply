@@ -14,7 +14,7 @@ const validade = t => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/
 const sessao = async () => { const { data, error } = await client.auth.getSession(), s = data?.session || null; if (!s && error && ![401, 403, 404].includes(Number(error.status))) throw Object.assign(Error("network"), { status: error.status }); return s; };
 export async function session() { let s = await sessao(); if (!s && !T && (token || euSou())) { await wait(1100); s = await sessao(); } if (s) { setFora(false); if (!T && s.user?.id) euSou(s.user.id); } token = s?.access_token || null; vence = token && !T ? validade(token) : 0; return s; }
 export const bearer = () => token;
-const renova = () => trocando ||= session().finally(() => { trocando = null; });
+export const renova = () => trocando ||= session().finally(() => { trocando = null; });
 const emDia = () => token && vence && vence - Date.now() < 40000 ? renova().catch(() => {}) : null;
 // sair por vontade própria apaga tudo; se foi só a sessão que venceu, a entrada guardada continua e a pessoa volta sozinha
 export const encerra = async (porVontade = true) => { try { await desliga(); } catch {} token = null; vence = 0; marcas = null; if (porVontade) { limpaEnderecos(); esquece(); nativo("saiu"); if (!T) navigator.credentials?.preventSilentAccess?.().catch(() => {}); } await client.auth.signOut(); };
@@ -26,7 +26,7 @@ async function manda(url, o, repete) { try { return await fetch(url, { cache: "n
 // antes de entrar, um crachá de visitante: só serve para conferir convite, @ livre e anotar senha errada para a administração
 let visita = null; const visitante = async () => { if (!visita || visita.expires_at * 1000 - Date.now() < 60000) { const r = await manda(AUTH + "/token/anonymous", { method: "GET" }, true); if (!r.ok) throw await fail(r); visita = await r.json(); } return visita.token; };
 // o que cada tela leu por último fica no aparelho: vale quando o servidor não responde e, na economia, no lugar de baixar tudo de novo
-const NAO_GUARDA = /^rpc\/(v60_(pulse|username_available|login_alias|invite_info)|v3_call_signal|v63_|v37_|v41_|v48_|v67_|v26_gartic|v13_unlock|v27_letter_unlock|v64_adm|v12_admin|v28_)/, CONVERSA = /^(chat_|conversation|community_letters|scheduled_letters|rpc\/(v60_(rooms|unread)|v27_|v38_|v42_|v43_|v44_|v65_))/;
+const NAO_GUARDA = /^rpc\/(v71_salas?\b|v60_(pulse|username_available|login_alias|invite_info)|v3_call_signal|v63_|v37_|v41_|v48_|v67_|v26_gartic|v13_unlock|v27_letter_unlock|v64_adm|v12_admin|v28_)/, CONVERSA = /^(chat_|conversation|community_letters|scheduled_letters|rpc\/(v60_(rooms|unread)|v27_|v38_|v42_|v43_|v44_|v65_))/;
 let escrevi = 0; const falta = e => e.message === "network" || e.status === 402 || e.status >= 500, chave = (p, m, b, le) => T || !(m === "GET" || le) || NAO_GUARDA.test(p) ? "" : euSou() + "|" + p.replace(/\d{4}-\d\d-\d\dT[\d.]+(?:%3A|:)[\d.]+(?:%3A|:)[\d.]+Z/g, d => Math.abs(Date.now() - Date.parse(decodeURIComponent(d))) < 3e5 ? "agora" : d) + (b ? "|" + JSON.stringify(b) : "");
 const vale = (p, t) => { const n = cota.nivel, d = Date.now() - t; if (n < 2 || S.admin || t < escrevi) return false; return !cabe() || d < (CONVERSA.test(p) ? n > 3 ? 6e4 : 0 : [0, 0, 6e5, 216e5, 864e5, 864e5][n]); };
 export async function call(path, o = {}) {
@@ -35,14 +35,14 @@ export async function call(path, o = {}) {
   catch (e) { const c = k && falta(e) ? x || await copia(k) : null; if (!c) throw e; if (e.status === 402 || e.message === "network") setFora(true); return c.v; }
 }
 let tentou = 0; async function pede(path, { method = "GET", body, prefer, le, fica } = {}) {
-  await emDia(); if (!token && !T && S.me) { if (Date.now() - tentou > 8000) { tentou = Date.now(); await renova().catch(() => {}); } if (!token) throw Error("network"); }
+  await emDia(); if (!token && !T && S.me) { if (trocando || Date.now() - tentou > 8000) { tentou = Date.now(); await renova().catch(() => {}); } if (!token) throw Error("network"); }
   const deFora = !token && !T && /^rpc\/(v60_(username_available|login_alias|invite_info)|v48_record_failed_login)\b/.test(path) ? await visitante() : null, vai = () => manda(DATA + "/" + path, { method, headers: { accept: "application/json", ...(token || deFora ? { authorization: "Bearer " + (token || deFora) } : {}), ...(body ? { "content-type": "application/json" } : {}), ...(prefer ? { prefer } : {}) }, body: body ? JSON.stringify(body) : undefined, ...(fica ? { keepalive: true } : {}) }, method === "GET" || le);
   let r = await vai(); if (r.status === 401 && token && !T) { await renova(); if (token) r = await vai(); }
   if (!r.ok) throw await fail(r); setFora(false); if (r.status === 204) { somaBytes(400); return null; } const t = await r.text(); somaBytes((Number(r.headers.get("content-length")) || t.length) + 500); return t ? JSON.parse(t) : null;
 }
 const qs = q => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null) p.append(k, v); return p.toString(); };
 // Só leitura: pode repetir se a rede falhar e não avisa ninguém.
-const LEITURA = /^(v3_self|v63_call_(lista|entrada|ativas|presenca)|v63_push_|v64_adm_|v65_(jogo_ver|jogos)|v70_convites|v66_ligados|v67_(aqui|adm_presenca|adm_uso|adm_lixo|lembra)|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|unread_letters|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id|admin_audit|admin_week)|mark_conversations_delivered|looply_maintenance_status)/;
+const LEITURA = /^(v71_(sala|salas|entrada)$|v3_self|v63_call_(lista|entrada|ativas|presenca)|v63_push_|v64_adm_|v65_(jogo_ver|jogos)|v70_convites|v66_ligados|v67_(aqui|adm_presenca|adm_uso|adm_lixo|lembra)|v3_call_signal_(inbox|list)|v11_profile|v12_admin_read|v13_post_engagement|v13_unlock|v25_ttt_state|v26_hidden_sent|v26_scheduled_recipient|v26_admin_safe|v27_letter|v28_|v37_|v38_chat_poll_votes|v39_list|v41_chat_typing|v41_hidden_chat|v42_chat_message_flags|v43_chat_block_states|v44_chat_room_state|v45_|v47_admin_export|v47_feature|v48_record|v60_(pulse|rooms|unread_letters|my_invites|invites_state|invite_info|username_state|username_available|login_alias|admin_invites|admin_neon_id|admin_audit|admin_week)|mark_conversations_delivered|looply_maintenance_status)/;
 export const rpc = async (n, a = {}) => { const le = LEITURA.test(n) || n === "v26_gartic_action" && /^(state|tick)$/.test(a.p_action) || /_actions?$/.test(n) && /(_list|^stats)$/.test(a.p_action || ""), r = await call("rpc/" + n, { method: "POST", body: a, le }); if (!le) escreveu(n, a, r); return r; };
 // o que vem junto (fotos, reações, participantes) é sempre lista, mesmo quando o servidor manda um só ou nenhum
 const listas = (r, sel) => { const ks = [...String(sel || "").matchAll(/([a-z_]+)(?:![a-z_]+)?\(/g)].map(m => m[1]); if (!ks.length) return r; const f = x => { if (Array.isArray(x)) return x.forEach(f); if (x && typeof x === "object") for (const k of ks) if (k in x) { if (!Array.isArray(x[k])) x[k] = x[k] ? [x[k]] : []; x[k].forEach(f); } }; f(r); return r; };
@@ -111,6 +111,10 @@ export async function shrinkImage(file, max = 1600, q = .84) { if (!/^image\/(jp
 export const toFile = (blob, name) => new File([blob], name, { type: blob.type });
 
 // ---------- quem sou eu ----------
+// tudo para abrir em um pedido só; a última resposta fica guardada e o aplicativo abre com ela antes de o servidor responder
+export async function entrada() { const r = await rpc("v71_entrada"); if (!r?.me) throw Error("sem perfil"); return r; }
+export const entradaGuardada = () => T ? Promise.resolve(null) : copia(euSou() + "|rpc/v71_entrada|{}").then(x => x?.v?.me?.id ? x.v : null).catch(() => null);
+export function usaEntrada(r) { S.me = r.me; S.admin = Boolean(r.admin); S.feat = r.feat || {}; S.adminId = r.convites?.admin_id; if (r.gente?.length || !S.people.size) S.people = new Map((r.gente || []).map(p => [p.id, p])); if (!S.people.has(S.me.id)) S.people.set(S.me.id, S.me); }
 export async function loadMe() { const [p] = await get("v3_self_profile", { select: "id,username,display_name,bio,theme,avatar_path" }); if (!p) throw Error("sem perfil"); const [full] = await get("profiles", { select: "*", id: "eq." + p.id }); S.me = { ...p, ...full }; S.admin = await rpc("v3_self_is_admin"); return S.me; }
 export async function loadPeople() { const l = await get("profiles", { select: "id,username,display_name,avatar_path,bio,profile_visibility,playlist_url,created_at", limit: 1000 }); S.people = new Map(l.map(p => [p.id, p])); if (S.me) Object.assign(S.me, S.people.get(S.me.id)); return S.people; }
 
@@ -124,76 +128,82 @@ const tocados = new Set(); let lt = 0, membros = () => null; export const setMem
 const sala = x => { const v = x?.conversation_id || x?.p_conversation_id || (Array.isArray(x?.p_conversation_ids) && x.p_conversation_ids.length === 1 ? x.p_conversation_ids[0] : ""); return String(v || "").replace(/^eq\./, ""); };
 function escreveu(n, a, r) {
   escrevi = Date.now(); if (T) return; const g = ASSUNTO.find(x => x[0].test(n))[1], c = sala(a) || sala(r) || (/^v(65|70)_/.test(n) && r?.c) || ""; tocados.add(g); if (/^v11_edit_profile|^v8_|^v5_create_story/.test(n)) tocados.add("galeria"); clearTimeout(lt); lt = setTimeout(() => refaz(), 90);
-  conta({ g: [...(g === "chat" || g === "jogos" || g === "liga" ? [g] : [g, "avisos"])], c }); alerta(n, a, r);
+  conta({ g: [...(g === "chat" || g === "jogos" || g === "liga" ? [g] : [g, "avisos"])], c }); if (/^v(4_create_conversation|36_add_group)/.test(n)) recracha(c || r); alerta(n, a, r);
 }
+// grava sem recarregar tela nenhuma: o conteúdo já está na tela daqui e na de quem recebeu
+export const insQuieto = async (t, row) => { const [r] = await call(`${t}?select=*`, { method: "POST", body: row, prefer: "return=representation" }); escrevi = Date.now(); return r; };
+export const quieto = { ups: async (t, row, key) => { const [r] = await call(`${t}?${qs({ select: "*", on_conflict: key })}`, { method: "POST", body: row, prefer: "return=representation,resolution=merge-duplicates" }); escrevi = Date.now(); return r; }, upd: async (t, q, row) => { const r = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "PATCH", body: row, prefer: "return=representation" }); escrevi = Date.now(); return r; }, del: async (t, q) => { const r = await call(`${t}?${qs({ select: "*", ...q })}`, { method: "DELETE", prefer: "return=representation" }); escrevi = Date.now(); return r; } };
+export const rpcQuieto = (n, a) => call("rpc/" + n, { method: "POST", body: a }).then(r => { escrevi = Date.now(); return r; });
 // se algo pedir atualização sem parar, as telas esperam: o servidor nunca recebe pedidos em série
 let ondas = [];
 let ultimos = [], uq = 0; const refaz = (...g) => { clearTimeout(lt); const h = Date.now(); ondas = ondas.filter(t => h - t < 10000); if (ondas.length > 14) { g.forEach(x => tocados.add(x)); lt = setTimeout(() => refaz(), 6000); return; } ondas.push(h); let t = [...tocados, ...g]; tocados.clear(); if (t.length) { ultimos = t; uq = Date.now(); } else if (Date.now() - uq < 3000) t = ultimos; avisaTelas(...t); };
 if (!T) setPonte(refaz);
 
-let marcas = null, pulsando = null, denovo = false, pt = 0; const ouvem = new Set(); export const aoPulso = f => { ouvem.add(f); }; export let ultimo = null;
+const recem = new Map(); let marcas = null, pulsando = null, denovo = false, pt = 0; const ouvem = new Set(); export const aoPulso = f => { ouvem.add(f); }; export let ultimo = null;
 // Um pedido pequeno diz o que mudou para esta pessoa; só isso é recarregado.
 export function pulso() {
   if (!S.me || !token) return Promise.resolve(null); if (pulsando) { denovo = true; return pulsando; }
-  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k]) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(async e => { if (e.message === "login_required" || (e.status === 401 || e.code === "PGRST301") && !await session().catch(() => true)) dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
+  return pulsando = (async () => { const r = await rpc("v60_pulse"), g = marcas ? Object.keys(r.m || {}).filter(k => r.m[k] !== marcas[k] && Date.now() - (recem.get(k) || 0) > 4000) : []; if (marcas && JSON.stringify(r.digita) !== JSON.stringify(ultimo?.digita)) g.push("digita"); if (r.m) marcas = r.m; ultimo = r; if (g.length) avisaTelas(...g); for (const f of ouvem) await f(r); return r; })().catch(async e => { if (e.message === "login_required" || (e.status === 401 || e.code === "PGRST301") && !await session().catch(() => true)) dispatchEvent(new Event("looply:sair")); else console.warn(e); return null; }).finally(() => { pulsando = null; if (denovo) { denovo = false; setTimeout(pulso, 60); } });
 }
 const jaja = ms => { clearTimeout(pt); pt = setTimeout(() => ativo() && pulso(), ms); };
 function acorda() { if (T || !S.me) return; liga(); pulso(); }
 // com a linha direta ligada, as novidades chegam por ela: a conferência de segurança é espaçada, e na economia mais ainda
-const RITMO = [18e4, 24e4, 6e5, 12e5, 18e5, 18e5]; let ultimoTic = 0; if (!T) setInterval(() => { if (!S.me || !ativo()) return; const ms = linha.ok ? RITMO[cota.nivel] : [5000, 15000, 30000, 9e4, 3e5, 3e5][cota.nivel]; if (Date.now() - ultimoTic < ms - 400) return; ultimoTic = Date.now(); liga(); pulso(); }, 2500);
-document.addEventListener("visibilitychange", () => { if (T || !S.me) return; if (document.visibilityState === "visible") { mexeu = Date.now(); acorda(); } else setTimeout(() => { if (document.visibilityState === "hidden" && !emUso()) corta(); }, 6e4); });
-addEventListener("online", () => acorda());
+const RITMO = [6e5, 7e5, 12e5, 18e5, 24e5, 24e5]; let ultimoTic = 0; if (!T) setInterval(() => { if (!S.me || !ativo()) return; const ms = linha.ok ? RITMO[cota.nivel] : [5000, 15000, 30000, 9e4, 3e5, 3e5][cota.nivel]; if (Date.now() - ultimoTic < ms - 400) return; ultimoTic = Date.now(); liga(); pulso(); }, 2500);
+let saiuEm = 0; document.addEventListener("visibilitychange", () => { if (T || !S.me) return; envia({ type: "vis", on: visivel() }); if (visivel()) { mexeu = Date.now(); if (linha.ok) prova(); const fora = Date.now() - saiuEm; liga(); if (!linha.ok || fora > 6e4) pulso(); } else { saiuEm = Date.now(); setTimeout(() => { if (!visivel() && Date.now() - saiuEm > 88000 && !emUso()) corta(); }, 9e4); } });
+addEventListener("online", () => { if (!S.me) return; refazLinha(); pulso(); });
 
-// ---------- linha direta entre os aparelhos (avisa que há novidade; o conteúdo vem sempre do servidor) ----------
-const linha = { ws: null, ok: false, indo: false, falhas: 0, volta: 0 }, espias = new Set(); const digitam = new Map();
-const corta = () => { clearTimeout(linha.volta); const w = linha.ws; linha.ws = null; linha.ok = false; try { w?.close(1000, "tchau"); } catch {} };
+// ---------- linha direta entre os aparelhos: mensagens, recibos, ligações, convites e presença passam por aqui na hora; o banco guarda depois ----------
+const linha = { ws: null, ok: false, indo: false, falhas: 0, volta: 0, visto: 0, prova: 0 }, ouvintes = new Map(), digitam = new Map(); let desvio = 0;
+export const naLinha = () => linha.ok, agoraS = () => Date.now() + desvio;
+export const escuta = (t, f) => { const l = ouvintes.get(t) || new Set(); ouvintes.set(t, l); l.add(f); return () => l.delete(f); };
+const espalha = m => { for (const f of [...(ouvintes.get(m.type) || [])]) try { f(m); } catch (e) { console.warn(e); } }; if (T) T.recado = espalha;
+export const envia = m => { if (!linha.ok || linha.ws?.readyState !== 1) return false; try { linha.ws.send(JSON.stringify(m)); return true; } catch { return false; } };
+const abreWs = cam => new WebSocket(LIVE.replace(/^http/, "ws") + cam, ["looply.v2", "looply.jwt." + token]);
+// sala da conversa (jogos) e ponte de som: a mesma entrada, sem pedir bilhete antes
+export const salaWs = async conv => { await emDia(); return abreWs("/api/sala?c=" + conv); };
+export const ponteWs = async (conv, id) => { await emDia(); const ws = abreWs("/api/som?c=" + conv + "&id=" + id); ws.binaryType = "arraybuffer"; return ws; };
+const corta = () => { clearTimeout(linha.volta); clearInterval(linha.bate); const w = linha.ws; linha.ws = null; if (linha.ok) { linha.ok = false; espalha({ type: "caiu" }); } try { w?.close(1000, "tchau"); } catch {} };
+const visivel = () => document.visibilityState === "visible";
 async function liga() {
-  if (T || linha.ws || linha.indo || !S.me || !token || !ativo()) return; linha.indo = true;
+  if (T || linha.ws || linha.indo || !S.me || !token || !ativo()) return; linha.indo = true; clearTimeout(linha.volta);
   try {
-    await emDia(); const r = await manda(LIVE + "/api/hub-ticket", { method: "POST", prazo: 9000, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: "{}" }); if (!r.ok) throw Error("linha_" + r.status); const { ticket } = await r.json();
-    const w = linha.ws = new WebSocket(LIVE.replace(/^http/, "ws") + "/api/hub", "looply.ticket." + ticket); let visto = Date.now(), bate = 0; const fim = () => { clearInterval(bate); if (linha.ws !== w) return; linha.ws = null; linha.ok = false; linha.falhas++; if (S.me && ativo()) linha.volta = setTimeout(liga, Math.min(60000, 900 * 2 ** Math.min(6, linha.falhas))); };
-    w.addEventListener("open", () => { if (linha.ws !== w) return; linha.ok = true; visto = Date.now(); if (linha.falhas) jaja(50); linha.falhas = 0; bate = setInterval(() => { if (Date.now() - visto > 75000) { try { w.close(); } catch {} return fim(); } try { w.send("ping"); } catch {} }, 28000); });
-    w.addEventListener("message", e => { visto = Date.now(); if (e.data === "pong") return; let m; try { m = JSON.parse(e.data); } catch { return; } ouve(m); }); w.addEventListener("close", fim); w.addEventListener("error", () => { try { w.close(); } catch {} fim(); });
-  } catch (e) { linha.falhas++; linha.volta = setTimeout(liga, Math.min(120000, 1500 * 2 ** Math.min(6, linha.falhas))); } finally { linha.indo = false; }
+    await emDia(); const w = linha.ws = abreWs("/api/linha"), t0 = Date.now(); const fim = () => { if (linha.ws !== w) return; clearInterval(linha.bate); linha.ws = null; const era = linha.ok; linha.ok = false; if (era) espalha({ type: "caiu" }); linha.falhas++; if (S.me && ativo()) linha.volta = setTimeout(liga, era ? 120 : Math.min(60000, 500 * 2 ** Math.min(7, linha.falhas))); };
+    const t = setTimeout(() => { if (linha.ws === w && !linha.ok) { try { w.close(); } catch {} fim(); } }, 9000);
+    w.addEventListener("message", e => { if (linha.ws !== w) return; linha.visto = Date.now(); if (e.data === "pong") { linha.prova = 0; return; } let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === "connected") { clearTimeout(t); const ida = (Date.now() - t0) / 2; if (m.agora) { desvio = m.agora + Math.min(400, ida / 2) - Date.now(); if (Math.abs(desvio) < 1500) desvio = 0; } const volta = linha.falhas > 0 || linha.jafoi; linha.ok = true; linha.jafoi = true; linha.falhas = 0; if (!visivel()) envia({ type: "vis", on: false }); espalha({ type: "quem", on: m.on || [] }); espalha({ type: "pronta" }); if (volta) jaja(60); return; } ouve(m); });
+    w.addEventListener("close", () => { clearTimeout(t); fim(); }); w.addEventListener("error", () => { try { w.close(); } catch {} clearTimeout(t); fim(); });
+    linha.visto = Date.now(); clearInterval(linha.bate); linha.bate = setInterval(() => { if (linha.ws !== w) return; if (Date.now() - linha.visto > 62000) return refazLinha(); try { w.send("ping"); } catch {} }, 25000);
+  } catch { linha.falhas++; linha.ws = null; linha.volta = setTimeout(liga, Math.min(60000, 800 * 2 ** Math.min(6, linha.falhas))); } finally { linha.indo = false; }
 }
+// a rede do celular às vezes morre sem avisar: na dúvida, troca de linha na hora
+export const refazLinha = () => { const w = linha.ws; if (!w) return liga(); linha.ws = null; clearInterval(linha.bate); const era = linha.ok; linha.ok = false; try { w.close(); } catch {} if (era) espalha({ type: "caiu" }); liga(); };
+const prova = () => { const w = linha.ws; if (!w || w.readyState !== 1) return; linha.prova = Date.now(); try { w.send("ping"); } catch {} setTimeout(() => { if (linha.ws === w && linha.prova) { linha.prova = 0; refazLinha(); } }, 2500); };
+// quem conversa com quem mudou (conversa nova, gente nova no grupo): a linha confere de novo
+let crt = 0; export const recracha = () => { clearTimeout(crt); crt = setTimeout(async () => { await emDia(); envia({ type: "cracha", t: token }); }, 150); };
 function ouve(m) {
   if (m.type === "typing" && m.c) { const d = digitam.get(m.c) || new Map(); m.on ? d.set(m.user_id, Date.now()) : d.delete(m.user_id); digitam.set(m.c, d); avisaTelas("digita"); if (m.on) setTimeout(() => avisaTelas("digita"), 9100); return; }
-  if (m.type !== "pulse") return; for (const f of espias) f(m); if (m.g?.includes("liga")) dispatchEvent(new Event("looply:liga")); if (document.visibilityState === "visible" || emUso()) jaja(40);
+  if (m.type !== "pulse") return espalha(m); if (m.leve) return; espalha(m); if (m.g?.includes("liga")) dispatchEvent(new Event("looply:liga")); if (!visivel() && !emUso()) return; const g = m.g.filter(x => x !== "liga"); g.forEach(x => recem.set(x, Date.now())); avisaTelas(...g); if (g.some(x => x !== "jogos")) jaja(500 + Math.random() * 900);
 }
-const conta = m => { const c = m.c, to = c ? membros(c) : null; if (linha.ok) try { linha.ws.send(JSON.stringify({ type: "pulse", ...m, ...(to ? { to } : {}) })); } catch {} };
-export const avisaSala = c => conta({ g: ["chat"], c });
-export const digitando = async c => { const n = Date.now(), d = linha.ok ? [...(digitam.get(c) || [])].filter(([, t]) => n - t < 9000).map(([u]) => u) : []; if (d.length || linha.ok && !ultimo?.digita?.includes(c)) return d; return (await rpc("v41_chat_typing_visible", { p_conversation_id: c })).map(x => x.user_id); };
-export const digito = (c, on) => { const to = membros(c); if (linha.ok && to) { try { linha.ws.send(JSON.stringify({ type: "typing", c, on, to })); return Promise.resolve(); } catch {} } return rpc("v41_chat_typing_update", { p_conversation_id: c, p_typing: on }); };
-// Sala aberta: na conversa, só interessa a chamada; nos jogos, cada traço passa direto entre os aparelhos.
-export const ponteWs = async (conv, id) => { await emDia(); const r = await fetch(LIVE + "/api/ponte-ticket", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: conv, call_id: id }) }), { ticket } = await r.json(); if (!ticket) throw Error("ponte"); const ws = new WebSocket(LIVE.replace("https", "wss") + "/api/ponte?conversation_id=" + conv + "&call_id=" + id, "looply.ticket." + ticket); ws.binaryType = "arraybuffer"; return ws; };
-export function room(id, on, jogo, assunto = "liga") {
-  if (!T && !jogo) { const f = m => (!m.c || m.c === id) && m.g?.includes(assunto) && on({ type: "signal" }); espias.add(f); liga(); return { send() {}, close: () => espias.delete(f) }; }
-  // sala direta: troca de linha antes de o servidor encerrar a antiga, e percebe quando a rede morreu sem avisar
-  let ws = null, dead = false, q = [], visto = 0, nasceu = 0, falhas = 0, indo = false, vt = 0; const aberta = () => ws?.readyState === 1, volta = ms => { clearTimeout(vt); if (!dead) vt = setTimeout(start, ms); };
-  const start = async () => {
-    if (dead || indo) return; indo = true; try {
-      if (!T) await emDia(); const r = await manda(LIVE + "/api/realtime-ticket", { method: "POST", prazo: 8000, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ conversation_id: id }) }), { ticket } = await r.json(); if (dead) return; if (!ticket) throw Error("sala");
-      const n = new WebSocket(LIVE.replace("https", "wss") + "/api/realtime?conversation_id=" + id, "looply.ticket." + ticket);
-      n.addEventListener("open", () => { if (dead) return n.close(); const a = ws; ws = n; nasceu = visto = Date.now(); falhas = 0; q.splice(0).forEach(m => n.send(m)); if (a && a !== n) try { a.close(); } catch {} on({ type: "pronta" }); });
-      n.addEventListener("message", e => { if (n === ws) visto = Date.now(); if (e.data === "pong") return; let m; try { m = JSON.parse(e.data); } catch { return; } on(m); });
-      n.addEventListener("close", () => { if (ws === n) { ws = null; volta(250); } else if (!ws) volta(Math.min(15000, 900 * 2 ** Math.min(4, falhas++))); });
-    } catch { volta(Math.min(20000, 1500 * 2 ** Math.min(4, falhas++))); } finally { indo = false; }
-  }; start();
-  const bate = setInterval(() => { if (dead || !aberta()) return; if (Date.now() - visto > 24000) { const a = ws; ws = null; try { a.close(); } catch {} return volta(50); } if (Date.now() - nasceu > 27e4) return start(); try { ws.send("ping"); } catch {} }, 10000), rede = () => { if (!dead && !aberta()) volta(50); }; addEventListener("online", rede); document.addEventListener("visibilitychange", rede);
-  return { aberta, send(m, soAgora) { const t = JSON.stringify(m); if (aberta() && Date.now() - nasceu < 295000) { ws.send(t); return true; } if (!soAgora && q.length < 60) q.push(t); if (!ws) volta(50); return false; }, close() { dead = true; clearTimeout(vt); clearInterval(bate); removeEventListener("online", rede); document.removeEventListener("visibilitychange", rede); ws?.close(); } };
-}
+export const parou = (c, u) => { if (digitam.get(c)?.delete(u)) avisaTelas("digita"); };
+const conta = m => { const c = m.c, to = c ? membros(c) : null; envia({ type: "pulse", ...m, ...(to ? { to } : {}) }); };
+export const avisaSala = (c, leve) => conta({ g: ["chat"], c, ...(leve ? { leve: 1 } : {}) });
+const digitaAgora = c => [...(digitam.get(c) || [])].filter(([, t]) => Date.now() - t < 9000).map(([u]) => u);
+export const digitando = async c => { if (linha.ok || !T && !navigator.onLine) return digitaAgora(c); return (await rpc("v41_chat_typing_visible", { p_conversation_id: c })).map(x => x.user_id); };
+export const digito = (c, on) => { const to = membros(c); if (to && envia({ type: "typing", c, on, to })) return Promise.resolve(); return rpc("v41_chat_typing_update", { p_conversation_id: c, p_typing: on }).catch(() => {}); };
 
 // ---------- notificações no celular ----------
 export const avisaJa = () => bate("/activity-drain", {});
+// o banco já guardou a mensagem: quem não está com a conversa na tela recebe a notificação
+export const gravou = (c, id, mudo) => { const to = membros(c); if (!envia({ type: "gravou", c, id, ...(to ? { to } : {}), ...(mudo ? { mudo: 1 } : {}) }) && !mudo) semLinha(c, id); };
+// linha fora: o aviso vai por um pedido comum, e quem está com a linha ligada recebe na hora do mesmo jeito
+const semLinha = async (c, id) => { if (T || !token) return; somaCf(); try { const r = await fetch(LIVE + "/api/gravou", { method: "POST", cache: "no-store", credentials: "omit", keepalive: true, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ c, id }) }); if (r.ok) return; } catch {} bate("/chat-notify", { messageId: id }); };
 const bate = async (rota, corpo, keepalive) => { if (T || !token) return; somaCf(); try { await fetch(PUSH + rota, { method: "POST", cache: "no-store", credentials: "omit", keepalive: Boolean(keepalive), headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(corpo || {}) }); } catch {} };
 const AVISA = /^(posts|comments|post_likes|comment_likes|stories|story_likes|community_letters|music_dedications|music_comments|music_page_comments|music_track_comments|admin_music_track_comments|community_gallery_media|gallery_media_people|v\d+_.*(create|publish|attach|reaction|share|mention|scheduled|schedule|admin_action|final_actions)|send_story_reply|record_story|v60_signup|v65_jogo)/;
 let dt = 0, pendente = false; const drena = k => { clearTimeout(dt); dt = 0; if (!pendente) return; pendente = false; bate("/activity-drain", {}, k); };
 function alerta(n, a, r) {
-  if (n === "chat_messages" && r?.id) { const id = r.id; setTimeout(() => bate("/chat-notify", { messageId: id }), 700); return; } // dá tempo de a foto ou figurinha ser ligada à mensagem
-  if (n === "send_story_reply" && r?.message_id) bate("/chat-notify", { messageId: r.message_id });
-  if (n === "v63_call_envia") { if (a.p_payload?.type === "ring") bate("/call-ring", { conversationId: a.p_conversation_id }); return; }
-  // convite ou resposta: o aviso sai na hora
-  if (/^(v65_jogo_cria|v70_responde|v25_ttt_(invite|accept|rematch))$/.test(n) || n === "v26_gartic_action" && /^(invite|accept)$/.test(a?.p_action)) return void avisaJa();
+  if (n === "chat_messages" && r?.id) return gravou(r.conversation_id, r.id);
+  if (n === "send_story_reply" && r?.message_id) return gravou(r.conversation_id, r.message_id);
+  if (n === "v63_call_envia") { if (a.p_payload?.type === "ring" && !envia({ type: "toca", c: a.p_conversation_id })) bate("/call-ring", { conversationId: a.p_conversation_id }); return; }
   if (!AVISA.test(n)) return; pendente = true; if (!dt) dt = setTimeout(drena, 4000);
 }
 if (!T) { document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && drena(true)); addEventListener("pagehide", () => drena(true)); let volta = 0; setInterval(() => { if (S.me && ativo() && ++volta % [1, 2, 4, 8, 16, 16][cota.nivel] === 0) { pendente = true; drena(); } }, 18e4); }

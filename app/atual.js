@@ -3,7 +3,7 @@ import { top } from "./core.js";
 export const versao = /\/a\/([0-9a-f]+)\//.exec(import.meta.url)?.[1] || ""; let ultima = 0, nova = "", espera = 0;
 export const raiz = versao ? new URL("../../", import.meta.url).href : "";
 // só troca quando não atrapalha: nada aberto por cima, ninguém escrevendo, nenhum som tocando
-const livre = () => document.hidden || !top() && !/INPUT|TEXTAREA/.test(document.activeElement?.nodeName || "") && ![...document.querySelectorAll("audio,video")].some(m => !m.paused && !m.muted) && !document.querySelector("#mini,#splash");
+const livre = () => document.hidden || !top() && !/INPUT|TEXTAREA/.test(document.activeElement?.nodeName || "") && ![...document.querySelectorAll("audio,video")].some(m => !m.paused && !m.muted) && !document.querySelector("#mini,#splash,.call");
 function troca() {
   clearTimeout(espera); if (!nova) return; let t = {}; try { t = JSON.parse(sessionStorage.getItem("looply.troca") || "{}"); } catch {} if (t.v === nova && Date.now() - t.em < 180000) return;
   if (!livre()) { espera = setTimeout(troca, 4000); return; } try { sessionStorage.setItem("looply.troca", JSON.stringify({ v: nova, em: Date.now() })); } catch {}
