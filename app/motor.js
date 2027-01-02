@@ -63,7 +63,11 @@ const domino = {
   compra(g, u, d, x) { const e = g.estado, m = g.segredo; if (g.vez !== u || !e.pontas || !m.monte.length || m.maos[u].some(p => p && encaixa(p, e))) nao("compra"); m.maos[u] = [...m.maos[u], m.monte.shift()]; e.fez = { q: u, a: "compra" }; e.passou = []; g.ultimo = u; if (!x.cego) domino.adianta(g, x); },
   // sem peça que sirva e sem monte, a vez passa sozinha; se ninguém puder jogar, ganha quem tem menos pontos
   adianta(g, x) { const e = g.estado, m = g.segredo; if (x.cego) return; for (let n = 0; !m.monte.length && e.pontas && !m.maos[g.vez].some(p => encaixa(p, e)); n++) { if (n >= g.jogadores.length) { e.fechado = true; return termina(g, maior(g.jogadores.map(u => [-m.maos[u].reduce((s, [a, b]) => s + a + b, 0), u]))); } e.passou = [...new Set([...e.passou, g.vez])]; g.vez = segue(g, g.vez); } },
-  cabe: g => g.segredo.monte.length >= 7, entra(g, u, n) { g.segredo.maos[u] = g.segredo.monte.splice(0, n || 7); }, sai(g, u) { const m = g.segredo.maos[u] || []; g.segredo.monte.push(...m); delete g.segredo.maos[u]; return m.length; }, depois(g, x) { if (g.estado.pontas) domino.adianta(g, x); }
+  cabe: g => g.segredo.monte.length >= 7, entra(g, u, n) { g.segredo.maos[u] = g.segredo.monte.splice(0, n || 7); }, sai(g, u) { const m = g.segredo.maos[u] || []; g.segredo.monte.push(...m); delete g.segredo.maos[u]; return m.length; },
+  // antes da primeira peça sai quem tem a maior dupla; se alguém entrou, saiu ou foi pulado, a conta é refeita
+  abre(g, menos) { let dupla = -1, v = null; for (const u of g.jogadores) if (u !== menos) for (const [a, c] of g.segredo.maos[u] || []) if (a === c && a > dupla) { dupla = a; v = u; } g.estado.saida = dupla < 0 ? null : dupla; g.vez = v || (menos ? segue(g, menos) : g.vez); },
+  depois(g, x) { if (x.cego) return; if (g.estado.pontas) domino.adianta(g, x); else domino.abre(g); },
+  pula(g, x) { const u = g.vez, e = g.estado; e.fez = { q: u, a: "passa" }; if (!e.pontas) return domino.abre(g, u); e.passou = [u]; g.vez = segue(g, u); domino.adianta(g, x); }
 };
 // ---------- batalha naval ----------
 const batalha = {
@@ -101,7 +105,7 @@ const gartic = {
   },
   dica(g, u) { const e = g.estado, s = g.segredo, l = [...s.palavra]; if (e.des !== u || e.acertos.length || s.rev.length >= Math.max(1, Math.floor(l.length / 2))) nao("dica"); const q = l.map((c, i) => i).filter(i => /[\p{L}\p{N}]/u.test(l[i]) && !s.rev.includes(i)); if (!q.length) nao("dica"); s.rev.push(q[sorte(q.length)]); e.dicas = s.rev.length; },
   passa(g, u, d, x) { if (g.estado.des !== u || g.estado.acertos.length) nao("vez"); gartic.vira(g, x); },
-  prazo: g => g.estado.ate || 0, tempo(g, x) { gartic.vira(g, x); }, entra() {}, sai(g, u, x) { if (g.estado.des === u && g.jogadores.length > 1) x.viraJa = true; return 0; }, depois(g, x) { if (x.viraJa) gartic.vira(g, x); }
+  prazo: g => g.estado.ate || 0, tempo(g, x) { gartic.vira(g, x); }, entra() {}, sai(g, u, x) { if (g.estado.des === u && g.jogadores.length > 1) x.viraJa = true; return 0; }, depois(g, x) { const e = g.estado; if (x.viraJa || e.acertos.length && g.jogadores.every(y => y === e.des || e.acertos.includes(y))) gartic.vira(g, x); }
 };
 export const mascara = (p, rev, tudo) => [...String(p || "")].map((c, i) => tudo || rev?.includes(i) || !/[\p{L}\p{N}]/u.test(c) ? c : "•").join("");
 
@@ -127,7 +131,7 @@ function inicia(g, x) {
   if (max === 2 && g.fila.length && g.jogadores.length > 1) g.jogadores = [g.vencedor && g.jogadores.includes(g.vencedor) ? g.vencedor : g.jogadores[0]]; while (g.fila.length && g.jogadores.length < max) g.jogadores.push(g.fila.shift()); if (g.jogadores.length < min) nao("gente");
   const r = g.opcoes.rodada || 0; g.status = "ativa"; g.vencedor = null; g.ultimo = null; g.fora = {}; g.pedidos = []; g.recusas = []; g.vez = g.jogadores[r % g.jogadores.length]; g.opcoes = { ...g.opcoes, rodada: r + 1 }; MOTOR[g.tipo].ini(g, x);
 }
-const entraMeio = (g, u, x) => { const [, max] = GENTE[g.tipo], M = MOTOR[g.tipo]; g.pedidos = g.pedidos.filter(y => y !== u); if (g.status === "aberta" && g.jogadores.length < max) { g.jogadores.push(u); return; } if (g.status !== "ativa" || !MEIO.has(g.tipo) || g.jogadores.length >= max || M.cabe && !M.cabe(g)) { if (!g.fila.includes(u)) g.fila.push(u); return; } g.jogadores.push(u); M.entra(g, u, g.fora[u]); delete g.fora[u]; };
+const entraMeio = (g, u, x) => { const [, max] = GENTE[g.tipo], M = MOTOR[g.tipo]; g.pedidos = g.pedidos.filter(y => y !== u); if (g.status === "aberta" && g.jogadores.length < max) { g.jogadores.push(u); return; } if (g.status !== "ativa" || !MEIO.has(g.tipo) || g.jogadores.length >= max || M.cabe && !M.cabe(g)) { if (!g.fila.includes(u)) g.fila.push(u); return; } g.jogadores.push(u); M.entra(g, u, g.fora[u]); delete g.fora[u]; M.depois?.(g, x); };
 const sai = (g, u, x) => {
   g.fila = g.fila.filter(y => y !== u); g.pedidos = g.pedidos.filter(y => y !== u); if (!g.jogadores.includes(u)) return; const resta = g.jogadores.filter(y => y !== u);
   if (g.status === "aberta" || g.status === "fim") { g.jogadores = resta; if (!resta.length) g.status = "cancelada"; else if (g.criador === u) g.criador = resta[0]; return; }
@@ -149,7 +153,7 @@ export function age(g, u, a, d, x) {
     case "comeca": if (!dentro || g.status !== "aberta") nao("status"); if (g.jogadores.length < min) nao("gente"); inicia(g, x); break;
     // quem já saiu da tela não é posto em outra partida à força: recebe o convite de novo e entra se quiser
     case "denovo": { if (!dentro || g.status !== "fim") nao("status"); const foram = x.perto ? g.jogadores.filter(y => y !== u && !x.perto(y)) : []; g.jogadores = g.jogadores.filter(y => !foram.includes(y)); if (g.jogadores.length + g.fila.length < min) { g.status = "aberta"; g.estado = {}; g.segredo = {}; g.vencedor = null; g.criador = u; g.criada = x.agora; g.recusas = []; break; } inicia(g, x); for (const y of foram) if (!g.jogadores.includes(y)) g.fora[y] = 0; break; }
-    case "pula": if (!dentro || g.status !== "ativa" || !g.vez || g.vez === u || x.agora - g.em < (x.presente(g.vez) ? 60000 : 15000)) nao("cedo"); if (MOTOR[g.tipo].pula) MOTOR[g.tipo].pula(g, x); else { g.estado = { ...g.estado, fez: { q: g.vez, a: "passa" } }; if (g.estado.abertas?.length === 1) g.estado.abertas = []; g.vez = segue(g, g.vez); } MOTOR[g.tipo].depois?.(g, x); break;
+    case "pula": if (!dentro || g.status !== "ativa" || !g.vez || g.vez === u || x.agora - g.em < (x.presente(g.vez) ? 60000 : 15000)) nao("cedo"); if (MOTOR[g.tipo].pula) MOTOR[g.tipo].pula(g, x); else { g.estado = { ...g.estado, fez: { q: g.vez, a: "passa" } }; if (g.estado.abertas?.length === 1) g.estado.abertas = []; g.vez = segue(g, g.vez); } break;
     case "opcoes": if (g.criador !== u || g.status === "ativa" && g.tipo !== "cores") nao("dono"); { const o = {}, e = d && typeof d === "object" ? d : {}; if (Array.isArray(e.temas) && e.temas.length >= 3 && e.temas.length <= 10 && e.temas.every(t => TEMAS.includes(t))) o.temas = e.temas; if ([2, 3, 5, 8].includes(e.rodadas)) o.rodadas = e.rodadas; if (typeof e.cat === "string" && /^[a-z]{3,20}$/.test(e.cat)) o.cat = e.cat; if ([45, 60, 75, 90].includes(e.dur)) o.dur = e.dur; if ([1, 2, 3, 4, 5].includes(e.ciclos)) o.ciclos = e.ciclos; if (e.regras && typeof e.regras === "object") o.regras = { ...(g.opcoes.regras || {}), ...Object.fromEntries(Object.entries(e.regras).filter(([k]) => k in REGRAS).map(([k, v]) => [k, v ? 1 : 0])) }; if (!Object.keys(o).length) nao("opcoes"); g.opcoes = { ...g.opcoes, ...o }; } break;
     default: { const M = MOTOR[g.tipo]; if (!(LIVRES[g.tipo] || ["joga"]).includes(a) || !Object.hasOwn(M, a)) nao("acao"); if (!dentro || g.status !== "ativa") nao("fora"); mexe = M[a](g, u, d, x) !== false; }
   }

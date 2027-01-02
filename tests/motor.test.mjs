@@ -12,9 +12,9 @@ function jogada(g) {
     case "damas": { const l = damas.lances(e.t || damas.ini(), cor(g, v)); return [v, "joga", l[R(l.length)]]; }
     case "xadrez": { const l = xadrez.lances(e.t ? e : { t: xadrez.ini(), r: "KQkq", e: -1 }, cor(g, v)); return [v, "joga", l[R(l.length)]]; }
     case "ligue4": return [v, "joga", R(7)]; case "velha": return [v, "joga", R(9)];
-    case "pontinhos": { const k = "hv"[R(2)]; return [v, "joga", k + "/" + R(30)]; }
+    case "pontinhos": { const l = ["h", "v"].flatMap(k => [...(e[k] || "0".repeat(30))].map((c, i) => c === "0" ? k + "/" + i : "").filter(Boolean)); return [v, "joga", l[R(l.length)]]; }
     case "memoria": return [v, "joga", R(24)];
-    case "batalha": if (e.fase === "frota") { const u = g.jogadores.find(y => !s.frotas[y]); return [u, "frota", frota()]; } return [v, "joga", R(100)];
+    case "batalha": if (e.fase === "frota") { const u = g.jogadores.find(y => !s.frotas[y]); return [u, "frota", frota()]; } { const ja = new Set((e.tiros[v] || []).map(t => t[0])), l = [...Array(100).keys()].filter(i => !ja.has(i)); return [v, "joga", l[R(l.length)]]; }
     case "domino": { const m = s.maos[v], i = m.findIndex(p => !e.pontas ? e.saida == null || p[0] === p[1] && p[0] === e.saida : p.some(n => e.pontas.includes(n))); return i >= 0 ? [v, "joga", { i, l: "ed"[R(2)] }] : [v, "compra"]; }
     case "cores": {
       if (e.tapa) { const u = g.jogadores.filter(y => !e.tapa.bateu.includes(y)); return [u[R(u.length)], "tapa"]; } if (e.uno && R(3)) { if (R(2)) return [e.uno.u, "uno"]; relogio += 1500; return [g.jogadores.find(y => y !== e.uno.u), "pega"]; }
@@ -29,10 +29,12 @@ const total = g => g.tipo === "cores" ? g.segredo.monte.length + g.segredo.desca
 for (const tipo of Object.keys(GENTE)) test(`partidas inteiras de ${tipo}: nada trava, some ou vaza`, () => { const prev = { ok: 0, dif: 0 }, st = { partidas: 0, lances: 0, recusas: 0, venc: 0, emp: 0, max: 0 }; const N = tipo === "xadrez" ? 8 : 60;
   for (let k = 0; k < N; k++) {
     const [min, max] = GENTE[tipo], n = min + R(max - min + 1), g = nova(tipo, "c", P[0], {}, x()); if (tipo === "cores") g.opcoes.regras = Object.fromEntries(Object.keys(REGRAS).map(r => [r, R(2)]));
-    for (let i = 1; i < n; i++) if (faz(g, P[i], "entra") !== true) throw Error("entra " + tipo); if (g.status === "aberta" && faz(g, P[0], "comeca") !== true) throw Error("comeca " + tipo); const q0 = total(g); let p = 0, seguidas = 0;
+    for (let i = 1; i < n; i++) if (faz(g, P[i], "entra") !== true) throw Error("entra " + tipo); if (g.status === "aberta" && faz(g, P[0], "comeca") !== true) throw Error("comeca " + tipo); const q0 = total(g); let p = 0, seguidas = 0; if (MEIO.has(tipo) && g.jogadores.length > 2 && !R(3)) faz(g, g.vez || g.jogadores[R(g.jogadores.length)], "sai");
     while (g.status === "ativa" && p < 6000) { p++; if (prazo(g) && relogio >= prazo(g)) { if (!tempo(g, x())) throw Error("tempo"); continue; }
       // gente que sai, pede para entrar e volta no meio
       if (MEIO.has(tipo) && !R(40)) { const u = P[R(12)]; if (g.jogadores.includes(u)) { if (g.jogadores.length > 2) faz(g, u, "sai"); } else if (faz(g, u, "pede") === true && g.pedidos.includes(u)) faz(g, g.jogadores[0], R(4) ? "aceita" : "nega", u); if (g.status !== "ativa") break; if (total(g) !== q0) throw Error(tipo + " perdeu carta ao entrar ou sair: " + total(g) + " de " + q0); continue; }
+      // alguém dormiu na vez e os outros pulam
+      if (g.vez && g.jogadores.length > 2 && !R(50)) { relogio += 61000; if (prazo(g) && relogio >= prazo(g)) continue; const r = faz(g, g.jogadores.find(y => y !== g.vez), "pula"); if (r !== true) throw Error(tipo + " não pulou: " + r); if (total(g) !== q0) throw Error(tipo + " perdeu carta ao pular"); continue; }
       const [u, a, d] = jogada(g), antes = structuredClone(g), vis = visto(antes, u, relogio), pr = ["joga"].includes(a) ? adianta(vis, u, a, d) : null, r = faz(g, u, a, d); st.lances++; if (r !== true) { st.recusas++; if (++seguidas > 400) throw new Error("travou " + tipo + " " + r + " " + a + " " + JSON.stringify(g).slice(0, 600)); if (tipo === "stop" || tipo === "gartic") relogio += 800; continue; } seguidas = 0;
       if (q0 !== null && total(g) !== q0) throw new Error("sumiu carta " + tipo + " " + a + " " + q0 + " " + total(g));
       if (pr) { const z = visto(g, u, relogio); if (JSON.stringify([pr.estado.mesa, pr.estado.t, pr.minha]) === JSON.stringify([z.estado.mesa, z.estado.t, z.minha]) || z.estado.fez?.troca || z.estado.pagou) prev.ok++; else prev.dif++; }
@@ -61,3 +63,8 @@ test("jogar de novo: quem já saiu da tela recebe convite, não entra à força"
   const h = mesa("a3", { [A]: ["a5"], [B]: ["c2"], [C]: ["c1"] }); h.status = "fim"; assert.equal(faz(h, A, "denovo", undefined, { perto: u => u !== C }), true); assert.equal(h.status, "ativa"); assert.deepEqual(h.jogadores, [A, B]); assert.equal(faz(h, C, "entra"), true); assert.equal(n(h, C), 7); assert.ok(h.jogadores.includes(C));
   const i = mesa("a3", { [A]: ["a5"], [B]: ["c2"] }); i.status = "fim"; assert.equal(faz(i, B, "denovo", undefined, { perto: () => true }), true); assert.equal(i.status, "ativa"); assert.deepEqual(i.jogadores, [A, B]);
 });
+test("dominó: quem ia abrir foi embora, outro abre; quem entrou levou o resto do monte, ninguém fica preso", () => {
+  for (let k = 0; k < 300; k++) { const g = nova("domino", "c", A, {}, x()); faz(g, B, "entra"); faz(g, C, "entra"); faz(g, A, "comeca"); const q = g.vez; faz(g, q, "sai"); const v = g.vez, m = g.segredo.maos[v]; assert.ok(g.jogadores.includes(v)); assert.ok(g.estado.saida === null || m.some(p => p[0] === p[1] && p[0] === g.estado.saida)); const i = m.findIndex(p => g.estado.saida === null || p[0] === p[1] && p[0] === g.estado.saida); assert.equal(faz(g, v, "joga", { i, l: "d" }), true); }
+  const g = mesa("a3", {}); g.tipo = "domino"; g.jogadores = [A, B]; g.vez = A; g.pedidos = [C]; g.estado = { mesa: [[6, 6]], pontas: [6, 6], e: 0, saida: 6, passou: [] }; g.segredo = { maos: { [A]: [[1, 2]], [B]: [[3, 6], [0, 1]] }, monte: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [0, 2]] }; assert.equal(faz(g, B, "aceita", C), true); assert.equal(g.segredo.monte.length, 0); assert.equal(g.vez, B); assert.deepEqual(g.estado.passou, [A]);
+});
+test("dominó: pular quem ia abrir passa para quem tem a maior dupla", () => { for (let k = 0; k < 200; k++) { const g = nova("domino", "c", A, {}, x()); faz(g, B, "entra"); faz(g, C, "entra"); faz(g, A, "comeca"); const q = g.vez; relogio += 61000; assert.equal(faz(g, g.jogadores.find(y => y !== q), "pula"), true); assert.notEqual(g.vez, q); const m = g.segredo.maos[g.vez]; assert.ok(m.some(p => g.estado.saida === null || p[0] === p[1] && p[0] === g.estado.saida)); } });
