@@ -75,6 +75,8 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+        <!-- responder e marcar como lida pela notificação -->
+        <receiver android:name=".Resposta" android:exported="false" />
         <receiver android:name=".Atualizou" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>

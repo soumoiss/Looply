@@ -1,0 +1,43 @@
+name: Ensaio do Responder
+on:
+  push:
+    branches: [responder-notificacao]
+  workflow_dispatch:
+concurrency:
+  group: ensaio-responder
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  ensaio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Montar (só para ensaio, sem a assinatura de verdade)
+        run: cd android && chmod +x gradlew && ./gradlew --no-daemon --stacktrace assembleDebug && cp app/build/outputs/apk/debug/app-debug.apk ../Looply.apk
+      - name: Liberar o emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: pip install websocket-client
+      - name: Responder no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
+          script: timeout 1300 python3 android/prova_resposta.py
+      - name: Guardar as provas
+        if: always()
+        run: |
+          mkdir -p provas && cd provas && git init -q -b provas-responder && git add -A && git -c user.name=Looply -c user.email=looply@users.noreply.github.com commit -q --allow-empty -m "Provas do Responder"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" provas-responder

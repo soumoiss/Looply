@@ -88,6 +88,7 @@ class LooplyMessagingService : FirebaseMessagingService() {
             }
             n.setLargeIcon(foto).setStyle(estilo.addMessage(texto, System.currentTimeMillis(), pessoa)).addPerson(pessoa)
             if (chat) n.setCategory(NotificationCompat.CATEGORY_MESSAGE) else n.setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            if (chat && conversa != null) Resposta.acoes(this, n, conversa)
             m.notify(numero, n.build())
         }
     }
