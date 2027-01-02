@@ -369,6 +369,7 @@ var termina = (g, v = null) => {
   g.status = "fim";
   g.vez = null;
   g.vencedor = v;
+  g.ordem = [...g.jogadores];
   if (v)
     g.placar = { ...g.placar, [v]: (g.placar[v] || 0) + 1 };
 };
@@ -376,7 +377,8 @@ var maior = (p) => {
   const l = p.sort((a, b) => b[0] - a[0]);
   return l.length > 1 && l[0][0] === l[1][0] ? null : l[0]?.[1] || null;
 };
-var primeiro = (g) => g.jogadores[((g.opcoes.rodada || 1) - 1) % 2];
+var naTela = (g) => g.status === "fim" && g.ordem?.length ? [...g.ordem, ...g.jogadores.filter((u) => !g.ordem.includes(u))] : g.jogadores;
+var primeiro = (g) => naTela(g)[((g.opcoes.rodada || 1) - 1) % 2];
 var cor = (g, u) => u === primeiro(g) ? "b" : "p";
 var BARALHO = () => [..."abcd"].flatMap((c) => [..."0123456789123456789ppvvmm"].map((v) => c + v)).concat(Array(4).fill("xc"), Array(4).fill("xq"));
 var tira = (g, u, n) => {
@@ -1050,6 +1052,7 @@ function inicia(g, x) {
   g.status = "ativa";
   g.vencedor = null;
   g.ultimo = null;
+  g.ordem = null;
   g.fora = {};
   g.pedidos = [];
   g.recusas = [];
@@ -1254,7 +1257,7 @@ var tempo = (g, x) => {
   return true;
 };
 function visto(g, u, agora) {
-  const s = g.segredo || {}, fim = g.status === "fim", o = { id: g.id, c: g.c, tipo: g.tipo, criador: g.criador, jogadores: g.jogadores, status: g.status, opcoes: g.opcoes, estado: g.estado, vez: g.vez, ultimo: g.ultimo, versao: g.versao, vencedor: g.vencedor, placar: g.placar, pedidos: g.pedidos, fila: g.fila, recusas: g.recusas, voltam: Object.keys(g.fora || {}), criada: g.criada, em: g.em, agora };
+  const s = g.segredo || {}, fim = g.status === "fim", o = { id: g.id, c: g.c, tipo: g.tipo, criador: g.criador, jogadores: g.jogadores, status: g.status, opcoes: g.opcoes, estado: g.estado, vez: g.vez, ultimo: g.ultimo, versao: g.versao, vencedor: g.vencedor, placar: g.placar, pedidos: g.pedidos, fila: g.fila, recusas: g.recusas, voltam: Object.keys(g.fora || {}), ...fim ? { ordem: g.ordem } : {}, criada: g.criada, em: g.em, agora };
   if (s.maos)
     Object.assign(o, { minha: s.maos[u] || null, conta: Object.fromEntries(Object.entries(s.maos).map(([k, v]) => [k, v.length])), monte: s.monte.length, ...fim ? { maos: s.maos } : {} });
   if (s.frotas)
