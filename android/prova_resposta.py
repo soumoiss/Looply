@@ -87,12 +87,13 @@ def espera(f, t=35):
 def textos(): return [n.get("text") or n.get("content-desc") for n in nos() if n.get("text") or n.get("content-desc")]
 def minhas(): # só as notificações do Looply que estão na barra agora
     b = barra(); i = b.find("Notification List:"); j = b.find("mArchive", i); return "\n".join(x for x in re.split(r"(?=NotificationRecord\()", b[i:j if j > 0 else None]) if f"pkg={P}" in x)
-for nome, mata in (("fechado", True), ("em segundo plano", False)):
+for nome, mata, depois in (("fechado", True, False), ("em segundo plano", False, False), ("morto antes de responder", False, True)):
     sh("cmd notification cancel_all 2>/dev/null"); sh("input keyevent KEYCODE_HOME"); time.sleep(2)
-    if mata: sh(f"am kill {P}"); time.sleep(1); diz("processo", sh(f"pidof {P}").strip() or "nenhum")
+    if mata: sh(f"kill -9 $(pidof {P})"); time.sleep(1.5); diz("processo", sh(f"pidof {P}").strip() or "nenhum")
     else: sh(f"monkey -p {P} -c android.intent.category.LAUNCHER 1"); time.sleep(8); sh("input keyevent KEYCODE_HOME"); time.sleep(3); diz("processo", sh(f"pidof {P}").strip())
-    k = 50 if mata else 60; manda(k, "message", "Sofia Mar", "bora pra praia?", f"--es actorId {ROSTO}0"); time.sleep(2); manda(k, "message", "Sofia Mar", "saio 8h", f"--es actorId {ROSTO}0")
-    ok(f"{nome}: a notificação traz Responder e Marcar como lida", espera(lambda: "Responder" in minhas() and "Marcar como lida" in minhas() and "saio 8h" in minhas(), 12)); t_ = time.time()
+    k = 50 if mata else 55 if depois else 60; manda(k, "message", "Sofia Mar", "bora pra praia?", f"--es actorId {ROSTO}0"); manda(k, "message", "Sofia Mar", "saio 8h", f"--es actorId {ROSTO}0")
+    ok(f"{nome}: a notificação traz Responder e Marcar como lida", espera(lambda: "Responder" in minhas() and "Marcar como lida" in minhas() and "saio 8h" in minhas(), 20)); ok(f"{nome}: as duas mensagens aparecem", espera(lambda: "bora pra praia?" in minhas(), 5))
+    if depois: sh(f"kill -9 $(pidof {P})"); time.sleep(2); diz("processo antes de responder", sh(f"pidof {P}").strip() or "nenhum")
     sh("cmd statusbar expand-notifications"); time.sleep(3); foto(f"2-barra-{k}"); diz(textos()[:40])
     ok(f"{nome}: toca em Responder", toca("Responder", "RESPONDER", "Reply", espera=12)); time.sleep(2.5); foto(f"3-campo-{k}"); sh("input text 'ja%svou'"); time.sleep(1.5); foto(f"4-escrito-{k}")
     if not toca("Send", "Enviar", "com.android.systemui:id/remote_input_send", espera=6): sh("input keyevent 66")

@@ -443,7 +443,7 @@ open class Tela : Activity() {
             // ajustes de notificação do próprio Android
             "avisos" -> if (Build.VERSION.SDK_INT >= 33 && !tem(Manifest.permission.POST_NOTIFICATIONS) && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PEDE_AVISOS) else runCatching { startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)) }
             // conversa aberta: a notificação dela sai da barra
-            "lido" -> getSystemService(NotificationManager::class.java).cancel(LooplyMessagingService.numero(m.optString("c")))
+            "lido" -> LooplyMessagingService.tira(this, m.optString("c"))
             // microfone ligado em um jogo
             "voz" -> { if (m.optBoolean("on")) Som.liga(this, "voz") else Som.desliga(this, "voz") }
             "som" -> volta.postMessage(Som.estado(this).toString())

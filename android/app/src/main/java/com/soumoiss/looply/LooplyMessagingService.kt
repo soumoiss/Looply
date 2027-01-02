@@ -76,8 +76,11 @@ class LooplyMessagingService : FirebaseMessagingService() {
             // como nas redes sociais: a foto de quem fez aparece na frente, com o nome e o que a pessoa fez
             val foto = Rostos.de(this, ator, quem)
             val pessoa = Person.Builder().setKey(ator ?: quem).setName(quem).setIcon(IconCompat.createWithBitmap(foto)).build()
+            // duas mensagens quase juntas: a barra do Android demora um instante para saber da primeira, então a conversa recente fica guardada aqui
             val antes: Notification? = if (chat) m.activeNotifications.firstOrNull { it.id == numero }?.notification else null
-            val estilo = antes?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) } ?: NotificationCompat.MessagingStyle(Person.Builder().setName("Você").build())
+            val estilo = (if (chat) recentes[numero]?.takeIf { System.currentTimeMillis() - it.first < 5000 }?.second else null)
+                ?: antes?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) } ?: NotificationCompat.MessagingStyle(Person.Builder().setName("Você").build())
+            if (chat) recentes[numero] = System.currentTimeMillis() to estilo
             if (grupo != null) estilo.setConversationTitle(grupo).setGroupConversation(true)
             val atalho = if (chat && conversa != null) "c_$conversa" else "p_${ator ?: quem.hashCode()}"
             runCatching {
@@ -129,5 +132,8 @@ class LooplyMessagingService : FirebaseMessagingService() {
         private val UUID = Regex("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
         const val TOCA = 45_000L
         fun numero(conversa: String) = ("chat$conversa").hashCode()
+        private val recentes = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, NotificationCompat.MessagingStyle>>()
+        /** Conversa lida ou respondida: a próxima notificação dela começa do zero. */
+        fun tira(c: android.content.Context, conversa: String) { val n = numero(conversa); recentes.remove(n); c.getSystemService(NotificationManager::class.java).cancel(n) }
     }
 }

@@ -35,25 +35,25 @@ class Resposta : BroadcastReceiver() {
         if (!lida && texto.isEmpty()) return
         // a mesma mensagem, mandada de novo, leva o mesmo número: nunca chega duas vezes
         val id = i.getStringExtra("id")?.takeIf { ID.matches(it) } ?: UUID.randomUUID().toString()
-        if (lida) tira(app, conversa) else mostra(app, conversa, texto, null)
+        if (lida) LooplyMessagingService.tira(app, conversa) else mostra(app, conversa, texto, null)
         val solta = goAsync()
         Carteiro.leva(app, JSONObject().put("id", id).put("c", conversa).put("t", texto)) { foi ->
-            if (!lida) { if (foi) tira(app, conversa) else mostra(app, conversa, texto, id) }
+            if (!lida) { if (foi) LooplyMessagingService.tira(app, conversa) else mostra(app, conversa, texto, id) }
             runCatching { solta.finish() }
         }
     }
-
-    private fun tira(c: Context, conversa: String) = c.getSystemService(NotificationManager::class.java).cancel(LooplyMessagingService.numero(conversa))
 
     /** A resposta entra na própria notificação, como "Você". Se não foi, o aviso diz e dá para tentar de novo. */
     private fun mostra(c: Context, conversa: String, texto: String, falhou: String?) {
         val m = c.getSystemService(NotificationManager::class.java)
         val numero = LooplyMessagingService.numero(conversa)
         val antes = m.activeNotifications.firstOrNull { it.id == numero }?.notification ?: return
-        val estilo = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(antes) ?: return
-        val ultima = estilo.messages.lastOrNull()
-        if (ultima == null || ultima.person != null || ultima.text?.toString() != texto) estilo.addMessage(texto, System.currentTimeMillis(), null as Person?)
-        val n = NotificationCompat.Builder(c, antes).clearActions().setStyle(estilo).setOnlyAlertOnce(true).setSubText(if (falhou == null) null else "Não enviada")
+        val era = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(antes) ?: return
+        val estilo = NotificationCompat.MessagingStyle(era.user).setConversationTitle(era.conversationTitle).setGroupConversation(era.isGroupConversation)
+        val nao = "Não enviada: $texto"
+        for (x in era.messages) if (x.person != null || x.text?.toString() != texto && x.text?.toString() != nao) estilo.addMessage(x)
+        estilo.addMessage(if (falhou == null) texto else nao, System.currentTimeMillis(), null as Person?)
+        val n = NotificationCompat.Builder(c, antes).clearActions().setStyle(estilo).setOnlyAlertOnce(true)
         if (falhou != null) n.addAction(NotificationCompat.Action.Builder(0, "Tentar de novo", pedido(c, DENOVO, conversa, PendingIntent.FLAG_IMMUTABLE) { putExtra("t", texto).putExtra("id", falhou) }).setShowsUserInterface(false).build())
         acoes(c, n, conversa)
         runCatching { m.notify(numero, n.build()) }
