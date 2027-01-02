@@ -1,6 +1,6 @@
 // As regras dos jogos: partidas inteiras ao acaso em todos eles e cada regra do Uno.
 import test from "node:test"; import assert from "node:assert/strict";
-import { GENTE, MEIO, nova, age, visto, prazo, tempo, adianta, serveUno, corta, REGRAS, TEMAS } from "../app/motor.js";
+import { GENTE, MEIO, nova, age, visto, prazo, tempo, adianta, serveUno, corta, REGRAS, TEMAS, naTela, primeiro } from "../app/motor.js";
 import { damas, xadrez, frota } from "../app/regras.js";
 const R = n => Math.floor(Math.random() * n), P = Array.from({ length: 12 }, (_, i) => `0000000${i.toString(16)}-0000-4000-8000-000000000000`), W = ["gato", "abacaxi", "guarda-chuva", "pão de queijo", "sol"];
 let relogio = 1e12; const x = (g, extra = {}) => ({ agora: relogio, direta: false, presente: () => true, palavra: () => W[R(W.length)], ...extra });
@@ -68,3 +68,4 @@ test("dominó: quem ia abrir foi embora, outro abre; quem entrou levou o resto d
   const g = mesa("a3", {}); g.tipo = "domino"; g.jogadores = [A, B]; g.vez = A; g.pedidos = [C]; g.estado = { mesa: [[6, 6]], pontas: [6, 6], e: 0, saida: 6, passou: [] }; g.segredo = { maos: { [A]: [[1, 2]], [B]: [[3, 6], [0, 1]] }, monte: [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [0, 2]] }; assert.equal(faz(g, B, "aceita", C), true); assert.equal(g.segredo.monte.length, 0); assert.equal(g.vez, B); assert.deepEqual(g.estado.passou, [A]);
 });
 test("dominó: pular quem ia abrir passa para quem tem a maior dupla", () => { for (let k = 0; k < 200; k++) { const g = nova("domino", "c", A, {}, x()); faz(g, B, "entra"); faz(g, C, "entra"); faz(g, A, "comeca"); const q = g.vez; relogio += 61000; assert.equal(faz(g, g.jogadores.find(y => y !== q), "pula"), true); assert.notEqual(g.vez, q); const m = g.segredo.maos[g.vez]; assert.ok(m.some(p => g.estado.saida === null || p[0] === p[1] && p[0] === g.estado.saida)); } });
+test("acabou e alguém foi embora: a tela continua mostrando quem jogou, com as mesmas cores", () => { for (const tipo of ["damas", "xadrez", "ligue4", "velha", "batalha"]) { const g = nova(tipo, "c", A, {}, x()); faz(g, B, "entra", undefined, { direta: true }); assert.equal(g.status, "ativa"); faz(g, B, "sai"); assert.equal(g.status, "fim"); assert.equal(g.vencedor, A); const antes = primeiro(g); faz(g, A, "sai"); assert.deepEqual(g.jogadores, [B]); assert.deepEqual(naTela(visto(g, B, 0)), [A, B]); assert.equal(primeiro(g), antes); assert.equal(faz(g, B, "denovo", undefined, { perto: () => false }), true); assert.equal(g.status, "aberta"); assert.deepEqual(naTela(visto(g, B, 0)), [B]); } });

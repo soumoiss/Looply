@@ -12,10 +12,12 @@ export const mistura = l => { const a = [...l]; for (let i = a.length - 1; i > 0
 export const segue = (g, u, p = 1) => { const j = g.jogadores, n = j.length, i = j.indexOf(u); return n ? j[((i + p) % n + n) % n] : null; };
 const outro = (g, u) => g.jogadores.find(x => x !== u) || null, conta = (t, c) => [...t].filter(x => x === c).length;
 export const sem = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-const termina = (g, v = null) => { g.status = "fim"; g.vez = null; g.vencedor = v; if (v) g.placar = { ...g.placar, [v]: (g.placar[v] || 0) + 1 }; };
+const termina = (g, v = null) => { g.status = "fim"; g.vez = null; g.vencedor = v; g.ordem = [...g.jogadores]; if (v) g.placar = { ...g.placar, [v]: (g.placar[v] || 0) + 1 }; };
 // quem tem mais; empate não tem vencedor
 const maior = p => { const l = p.sort((a, b) => b[0] - a[0]); return l.length > 1 && l[0][0] === l[1][0] ? null : l[0]?.[1] || null; };
-export const primeiro = g => g.jogadores[((g.opcoes.rodada || 1) - 1) % 2], cor = (g, u) => u === primeiro(g) ? "b" : "p";
+// no fim, a tela continua mostrando quem jogou, mesmo que alguém já tenha ido embora
+export const naTela = g => g.status === "fim" && g.ordem?.length ? [...g.ordem, ...g.jogadores.filter(u => !g.ordem.includes(u))] : g.jogadores;
+export const primeiro = g => naTela(g)[((g.opcoes.rodada || 1) - 1) % 2], cor = (g, u) => u === primeiro(g) ? "b" : "p";
 
 // ---------- Uno ----------
 const BARALHO = () => [..."abcd"].flatMap(c => [..."0123456789123456789ppvvmm"].map(v => c + v)).concat(Array(4).fill("xc"), Array(4).fill("xq"));
@@ -129,7 +131,7 @@ function inicia(g, x) {
   const [min, max] = GENTE[g.tipo]; g.fila = (g.fila || []).filter(u => !g.jogadores.includes(u));
   // quem esperava entra; nos jogos de dois, no lugar de quem perdeu
   if (max === 2 && g.fila.length && g.jogadores.length > 1) g.jogadores = [g.vencedor && g.jogadores.includes(g.vencedor) ? g.vencedor : g.jogadores[0]]; while (g.fila.length && g.jogadores.length < max) g.jogadores.push(g.fila.shift()); if (g.jogadores.length < min) nao("gente");
-  const r = g.opcoes.rodada || 0; g.status = "ativa"; g.vencedor = null; g.ultimo = null; g.fora = {}; g.pedidos = []; g.recusas = []; g.vez = g.jogadores[r % g.jogadores.length]; g.opcoes = { ...g.opcoes, rodada: r + 1 }; MOTOR[g.tipo].ini(g, x);
+  const r = g.opcoes.rodada || 0; g.status = "ativa"; g.vencedor = null; g.ultimo = null; g.ordem = null; g.fora = {}; g.pedidos = []; g.recusas = []; g.vez = g.jogadores[r % g.jogadores.length]; g.opcoes = { ...g.opcoes, rodada: r + 1 }; MOTOR[g.tipo].ini(g, x);
 }
 const entraMeio = (g, u, x) => { const [, max] = GENTE[g.tipo], M = MOTOR[g.tipo]; g.pedidos = g.pedidos.filter(y => y !== u); if (g.status === "aberta" && g.jogadores.length < max) { g.jogadores.push(u); return; } if (g.status !== "ativa" || !MEIO.has(g.tipo) || g.jogadores.length >= max || M.cabe && !M.cabe(g)) { if (!g.fila.includes(u)) g.fila.push(u); return; } g.jogadores.push(u); M.entra(g, u, g.fora[u]); delete g.fora[u]; M.depois?.(g, x); };
 const sai = (g, u, x) => {
@@ -163,7 +165,7 @@ export const prazo = g => g.status === "ativa" ? MOTOR[g.tipo].prazo?.(g) || 0 :
 export const tempo = (g, x) => { const p = prazo(g); if (!p || x.agora < p) return false; MOTOR[g.tipo].tempo(g, x); g.versao++; g.em = x.agora; return true; };
 // o que cada pessoa pode ver: as cartas, a frota e a palavra dos outros nunca saem da sala
 export function visto(g, u, agora) {
-  const s = g.segredo || {}, fim = g.status === "fim", o = { id: g.id, c: g.c, tipo: g.tipo, criador: g.criador, jogadores: g.jogadores, status: g.status, opcoes: g.opcoes, estado: g.estado, vez: g.vez, ultimo: g.ultimo, versao: g.versao, vencedor: g.vencedor, placar: g.placar, pedidos: g.pedidos, fila: g.fila, recusas: g.recusas, voltam: Object.keys(g.fora || {}), criada: g.criada, em: g.em, agora };
+  const s = g.segredo || {}, fim = g.status === "fim", o = { id: g.id, c: g.c, tipo: g.tipo, criador: g.criador, jogadores: g.jogadores, status: g.status, opcoes: g.opcoes, estado: g.estado, vez: g.vez, ultimo: g.ultimo, versao: g.versao, vencedor: g.vencedor, placar: g.placar, pedidos: g.pedidos, fila: g.fila, recusas: g.recusas, voltam: Object.keys(g.fora || {}), ...(fim ? { ordem: g.ordem } : {}), criada: g.criada, em: g.em, agora };
   if (s.maos) Object.assign(o, { minha: s.maos[u] || null, conta: Object.fromEntries(Object.entries(s.maos).map(([k, v]) => [k, v.length])), monte: s.monte.length, ...(fim ? { maos: s.maos } : {}) }); if (s.frotas) Object.assign(o, { minha: s.frotas[u] || null, prontos: Object.keys(s.frotas), ...(fim ? { frotas: s.frotas } : {}) }); if (s.folhas) o.minha = s.folhas[u] || null;
   if (g.tipo === "gartic" && s.palavra) { const v = fim || g.estado.des === u || g.estado.acertos?.includes(u); o.masc = mascara(s.palavra, s.rev, v); if (v) o.palavra = s.palavra; } return o;
 }

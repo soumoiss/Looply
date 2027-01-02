@@ -31,6 +31,6 @@ export function mesa(c, j, { muda = () => {}, papo = () => {}, voz = () => {}, t
     get g() { if (cache) return cache; let v = g; if (v) for (const p of fila) v = p.v0 === false ? v : adianta(v, eu, p.a, p.d) || v; return cache = v; },
     faz(a, d) { const p = { n: ++n, a, d }; p.p = new Promise((ok, erro) => { p.ok = ok; p.erro = erro; }); fila.push(p); ouvido.add(p); if (ouvido.size > 30) ouvido.delete([...ouvido][0]); cache = null; manda(p); muda(g, g, true); return p.p; },
     papo: t => poe({ type: "papo", t }), voz: p => poe({ type: "voz", p }), traco: m => poe({ type: "traco", ...m }), olha,
-    fim() { if (!vivo) return; poe({ type: "olha", j: "" }); vivo = false; clearInterval(bate); clearTimeout(vt); for (const p of fila) { clearTimeout(p.t); p.p.catch(() => {}); } removeEventListener("online", rede); document.removeEventListener("visibilitychange", tela); const w = ws; setTimeout(() => { try { w?.close(1000, "tchau"); } catch {} }, 120); }
+    fim() { if (!vivo) return; poe({ type: "olha", j: "", foi: 1 }); vivo = false; clearInterval(bate); clearTimeout(vt); for (const p of fila) { clearTimeout(p.t); p.p.catch(() => {}); } removeEventListener("online", rede); document.removeEventListener("visibilitychange", tela); const w = ws; setTimeout(() => { try { w?.close(1000, "tchau"); } catch {} }, 120); }
   };
 }

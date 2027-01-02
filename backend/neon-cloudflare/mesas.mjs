@@ -6,20 +6,21 @@ import { palavra } from "./palavras.mjs";
 const NOME = { damas: "Damas", xadrez: "Xadrez", ligue4: "Ligue 4", batalha: "Batalha naval", pontinhos: "Pontinhos", memoria: "Memória", domino: "Dominó", cores: "Uno", stop: "Stop", velha: "Jogo da Velha", gartic: "Gartic" };
 const CONVITE = 18e5, GRACA = 12000, erro = t => Object.assign(Error(t), { recusa: true });
 export class Mesas {
-  constructor(sala) { this.s = sala; this.kv = sala.ctx.storage.kv; this.m = new Map(); this.ult = new Map(); this.tr = null; this.sujo = new Set(this.kv.get("sujo") || []); this.vez = this.kv.get("vez") || {}; }
+  constructor(sala) { this.s = sala; this.kv = sala.ctx.storage.kv; this.m = new Map(); this.ult = new Map(); this.foi = new Set(); this.tr = null; this.sujo = new Set(this.kv.get("sujo") || []); this.vez = this.kv.get("vez") || {}; }
   le(j) { if (!this.m.has(j)) this.m.set(j, this.kv.get("mesa:" + j) || null); return this.m.get(j); }
   poe(j, g) { this.m.set(j, g); this.kv.put("mesa:" + j, g); }
   olham(j) { return this.s.ctx.getWebSockets().map(w => [w, w.deserializeAttachment()]).filter(([, a]) => a?.v === 2 && a.j === j); }
   on(j) { return [...new Set(this.olham(j).map(([, a]) => a.userId))]; }
   x(j, g, u) {
     const agora = Date.now(), on = new Set(this.on(j)), vi = k => this.ult.get(j + k) || 0;
-    return { agora, direta: this.s.gente().kind === "direct", perto: k => on.has(k) || agora - vi(k) < 2500, presente: k => on.has(k) || agora - Math.max(vi(k), g?.iniciada || 0) < GRACA, palavra, novaTela: () => { this.tr = { t: -1, l: [] }; },
+    return { agora, direta: this.s.gente().kind === "direct", perto: k => on.has(k) || !this.foi.has(j + k) && agora - vi(k) < 2500, presente: k => on.has(k) || agora - Math.max(vi(k), g?.iniciada || 0) < GRACA, palavra, novaTela: () => { this.tr = { t: -1, l: [] }; },
       diz: (k, t) => { if (k === "quase") this.s.para([u], { type: "diz", j, k }, j); else this.fala(j, { u, k: k === "errou" ? "chute" : k, t }); } };
   }
   // quem jogou recebe junto o número do próprio pedido: o aparelho sabe o que já está dentro desta resposta
   manda(j, so = null) { const g = this.le(j), on = this.on(j), agora = Date.now(); for (const [w, a] of this.olham(j)) if (!so || w === so) this.s.envia(w, { type: "mesa", j, g: g ? { ...visto(g, a.userId, agora), on } : null, on, ...(this.q?.ws === w ? { n: this.q.n } : {}) }); }
   // ---------- quem está olhando ----------
-  olha(ws, a, j) { const antes = a.j; a.j = GENTE[j] ? j : null; ws.serializeAttachment(a); if (antes && antes !== a.j) this.saiu(a.userId, antes); if (!a.j) return; this.ult.delete(j + a.userId); this.s.envia(ws, { type: "papos", j, l: this.kv.get("papo:" + j) || [] }); if (j === "gartic") this.desenho(ws); this.manda(j); }
+  // fechar a tela do jogo é diferente de a rede cair ou de trocar de aplicativo: quem fechou não é posto de volta na revanche, recebe um convite
+  olha(ws, a, j, foi) { const antes = a.j; a.j = GENTE[j] ? j : null; ws.serializeAttachment(a); if (antes && antes !== a.j) { if (foi || a.j) this.foi.add(antes + a.userId); this.saiu(a.userId, antes); } if (!a.j) return; this.ult.delete(j + a.userId); this.foi.delete(j + a.userId); this.s.envia(ws, { type: "papos", j, l: this.kv.get("papo:" + j) || [] }); if (j === "gartic") this.desenho(ws); this.manda(j); }
   saiu(u, j) { if (this.on(j).includes(u)) return; this.ult.set(j + u, Date.now()); this.revisa(j); this.manda(j); const g = this.le(j); if (g?.status === "ativa" && g.jogadores.includes(u) && this.kv.get("gravou:" + j) !== g.id + g.versao) this.grava(j); this.agenda(); }
   // alguém saiu da tela: o que só esperava por essa pessoa anda
   revisa(j) { const g = this.le(j); if (g?.tipo !== "stop" || g.status !== "ativa") return; const x = this.x(j, g), e = g.estado; if (e.fase === "corrige" && e.ok.length && g.jogadores.every(u => e.ok.includes(u) || !x.presente(u))) { const c = structuredClone(g); MOTOR.stop.soma(c, x); c.versao++; c.em = x.agora; this.fecha(j, g, c); } }
@@ -52,7 +53,7 @@ export class Mesas {
   // ---------- o que chega de cada aparelho ----------
   recebe(ws, a, m) {
     switch (m.type) {
-      case "olha": return this.olha(ws, a, String(m.j || ""));
+      case "olha": return this.olha(ws, a, String(m.j || ""), m.foi);
       case "mesa": { const j = a.j || String(m.j || ""), marca = typeof m.s === "string" && m.s.length < 40 ? m.s + "." + m.n : ""; try { if (marca && this.repetido(j, a.userId, marca)) { this.s.envia(ws, { type: "feito", n: m.n, j }); return this.manda(j, ws); } this.faz(j, a.userId, String(m.a || ""), m.d, { ws, n: m.n, marca }); this.s.envia(ws, { type: "feito", n: m.n, j }); } catch (e) { if (!e.recusa) console.error("mesa", j, m.a, e?.stack || e); this.s.envia(ws, { type: "feito", n: m.n, j, e: e.recusa ? e.message : "erro" }); this.manda(j, ws); } return; }
       case "papo": return this.papo(ws, a, m); case "traco": return this.traco(ws, a, m);
       case "voz": { const t = JSON.stringify({ type: "voz", u: a.userId, p: m.p }); for (const w of this.s.ctx.getWebSockets()) { const b = w.deserializeAttachment(); if (w !== ws && b?.v === 2 && b.j === a.j && (!m.p?.to || b.userId === m.p.to)) this.s.envia(w, t); } }

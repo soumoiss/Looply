@@ -1,5 +1,5 @@
 // Voz nos jogos: quem liga o microfone é ouvido por todo mundo que está na sala, mesmo por quem está com o dele desligado.
-import { S, h, ic, toast, buzz } from "./core.js"; import { nativo } from "./api.js"; import { tocador, MIC, ICE, semFolga, micVivo, parado } from "./som.js";
+import { S, h, ic, toast, buzz, uid } from "./core.js"; import { nativo } from "./api.js"; import { tocador, MIC, ICE, semFolga, micVivo, parado } from "./som.js";
 export function voz(w, conv, muda = () => {}) {
   const me = S.me.id, P = new Map(), G = new Map(); let loc = null, ligando = false, vivo = true, pnt = null, dito = false, mv = {}; const manda = x => w.voz(x), precisa = u => Boolean(loc || G.get(u)?.mic), faixa = () => loc?.getAudioTracks()[0] || null;
   const tira = (u, segue) => { const p = P.get(u); if (!p) return; P.delete(u); clearTimeout(p.t); p.pc.onconnectionstatechange = null; p.pc.close(); p.som.fim(); if (!segue && ![...P.values()].some(x => x.rel)) { pnt?.fecha(); pnt = null; } };
@@ -9,12 +9,13 @@ export function voz(w, conv, muda = () => {}) {
   const novo = u => {
     const rel = Boolean(P.get(u)?.rel); tira(u, rel); const pc = new RTCPeerConnection({ iceServers: ICE(), bundlePolicy: "max-bundle" }), p = { pc, som: tocador(), f: [], c: [], ok: rel, rel, relEm: Date.now(), em: Date.now() }; P.set(u, p); p.som.mudo(rel);
     pc.ontrack = e => { p.som.faixa(e.track); semFolga(pc); };
-    pc.onicecandidate = e => { if (!e.candidate) return; p.c.push(e.candidate.toJSON()); p.ct ||= setTimeout(() => { p.ct = 0; if (P.get(u) === p) manda({ a: "c", to: u, c: p.c.splice(0) }); }, 60); };
+    pc.onicecandidate = e => { if (!e.candidate) return; p.c.push(e.candidate.toJSON()); p.ct ||= setTimeout(() => { p.ct = 0; if (P.get(u) === p) manda({ a: "c", to: u, k: p.k, c: p.c.splice(0) }); }, 60); };
     pc.onconnectionstatechange = () => { if (P.get(u) !== p) return; const s = pc.connectionState; if (s === "connected") { p.ok = true; p.rv = performance.now(); clearTimeout(p.t); volta(p); } else if (s === "failed") ponte(u); else if (s === "disconnected") p.t = setTimeout(() => P.get(u) === p && pc.connectionState !== "connected" && ponte(u), 1200); };
     p.t = setTimeout(() => P.get(u) === p && !p.ok && ponte(u), 700); return p;
   };
   const poe = p => { const t = p.pc.getTransceivers()[0]; if (!t) return; if (t.direction !== "sendrecv") t.direction = "sendrecv"; return t.sender.replaceTrack(faixa()); };
-  const oferta = async u => { const p = novo(u); p.pc.addTransceiver("audio", { direction: "sendrecv" }); await poe(p); await p.pc.setLocalDescription(await p.pc.createOffer()); manda({ a: "s", to: u, d: p.pc.localDescription.toJSON() }); };
+  // cada tentativa tem um número: a resposta de uma nunca entra na outra
+  const oferta = async u => { const p = novo(u); p.k = uid().slice(0, 8); p.pc.addTransceiver("audio", { direction: "sendrecv" }); await poe(p); await p.pc.setLocalDescription(await p.pc.createOffer()); if (P.get(u) === p) manda({ a: "s", to: u, k: p.k, d: p.pc.localDescription.toJSON() }); }, mesma = (p, m) => p && (!m.k || !p.k || m.k === p.k);
   const escoa = async p => { for (const c of p.f.splice(0)) await p.pc.addIceCandidate(c).catch(() => {}); };
   let reabrindo = false; const reabre = async () => { if (reabrindo || !loc || !vivo) return; reabrindo = true; try { const l = await navigator.mediaDevices.getUserMedia({ audio: MIC }); if (!vivo || !loc) return l.getTracks().forEach(t => t.stop()); loc = l; mv = {}; for (const p of P.values()) await poe(p)?.catch(() => {}); } catch (e) { console.warn(e); } finally { reabrindo = false; } };
   // uma ligação por par, sempre começada pelo mesmo lado: ninguém liga em cima do outro
@@ -33,9 +34,9 @@ export function voz(w, conv, muda = () => {}) {
       if (m.a === "oi" || m.a === "aqui") { const mudou = g.mic !== Boolean(m.mic); g.mic = Boolean(m.mic); if (mudou && P.get(u)) P.get(u).rv = performance.now(); if (m.novo) tira(u); if (m.a === "oi") manda({ a: "aqui", to: u, mic: Boolean(loc) }); arruma(); if (mudou) muda(); }
       else if (m.a === "quero") { if (me < u && !(Date.now() - P.get(u)?.em < 3000)) await oferta(u); }
       else if (m.a === "ponte") { await ponte(u, false); }
-      else if (m.a === "c") { const p = P.get(u); if (p) for (const c of m.c || []) p.pc.remoteDescription ? await p.pc.addIceCandidate(c).catch(() => {}) : p.f.push(c); }
-      else if (m.a === "s" && m.d?.type === "offer") { const p = novo(u); await p.pc.setRemoteDescription(m.d); await poe(p); await escoa(p); await p.pc.setLocalDescription(await p.pc.createAnswer()); manda({ a: "s", to: u, d: p.pc.localDescription.toJSON() }); }
-      else if (m.a === "s" && m.d?.type === "answer") { const p = P.get(u); if (p?.pc.signalingState === "have-local-offer") { await p.pc.setRemoteDescription(m.d); await escoa(p); } }
+      else if (m.a === "c") { const p = P.get(u); if (mesma(p, m)) for (const c of m.c || []) p.pc.remoteDescription ? await p.pc.addIceCandidate(c).catch(() => {}) : p.f.push(c); }
+      else if (m.a === "s" && m.d?.type === "offer") { const p = novo(u); p.k = m.k; await p.pc.setRemoteDescription(m.d); await poe(p); await escoa(p); await p.pc.setLocalDescription(await p.pc.createAnswer()); if (P.get(u) === p) manda({ a: "s", to: u, k: p.k, d: p.pc.localDescription.toJSON() }); }
+      else if (m.a === "s" && m.d?.type === "answer") { const p = P.get(u); if (mesma(p, m) && !p.resp && p.pc.signalingState === "have-local-offer") { p.resp = true; await p.pc.setRemoteDescription(m.d); await escoa(p); } }
     },
     fim() { if (!vivo) return; manda({ a: "tchau" }); vivo = false; for (const t of [t1, t2, t3]) clearInterval(t); for (const u of [...P.keys()]) tira(u); if (loc) { loc.getTracks().forEach(t => t.stop()); loc = null; nativo("voz", { on: false }); } }
   }; return V;

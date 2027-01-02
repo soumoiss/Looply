@@ -72,7 +72,9 @@ export const run = (attr, el, e) => { const [n, ...r] = attr.split(":"); const f
 export const oops = e => { console.warn(e); toast(MSG[e?.message] || (/fetch|network/i.test(e?.message) ? "Sem conexão" : "Não deu certo"), "exclamationmark_triangle"); };
 export const MSG = { username_taken: "Esse @ já existe", username_locked: "Você trocou o @ há pouco tempo", username_invalid: "Use letras, números, ponto ou _", invite_invalid: "Convite inválido", password_short: "Senha com 8 letras ou mais", name_required: "Escreva o nome", grande: "Arquivo grande demais", file_not_allowed: "Este tipo de arquivo não vai", envio: "O envio falhou", network: "Sem conexão", invites_disabled: "Convites pausados", conversation_blocked: "Conversa bloqueada", message_blocked_by_word_filter: "Mensagem não permitida" };
 let mute = 0; export const semToque = (ms = 350) => { mute = Date.now() + ms; }; // depois de arrastar, o clique que sobra não vale
-document.addEventListener("click", e => { if (Date.now() < mute) { e.preventDefault(); e.stopPropagation(); return; } const b = e.target.closest?.("[data-a]"); if (b && !b.disabled) { run(b.dataset.a, b, e); } }, true);
+// o segundo toque de um toque duplo não pode cair no que acabou de abrir, nem no que estava por baixo do que acabou de fechar
+let mexeu = 0, toque = { x: -99, y: -99, t: -9999 }; const sobra = e => { const t = performance.now(), v = t - toque.t < 380 && Math.hypot(e.clientX - toque.x, e.clientY - toque.y) < 26 && mexeu >= toque.t && (e.clientX || e.clientY); if (!v) toque = { x: e.clientX, y: e.clientY, t }; return v; };
+document.addEventListener("click", e => { if (Date.now() < mute || e.detail && sobra(e)) { e.preventDefault(); e.stopPropagation(); return; } const b = e.target.closest?.("[data-a]"); if (b && !b.disabled) { run(b.dataset.a, b, e); } }, true);
 document.addEventListener("submit", e => { const f = e.target.closest("[data-s]"); if (f) { e.preventDefault(); run(f.dataset.s, f, e); } });
 document.addEventListener("input", e => { const f = e.target.closest?.("[data-i]"); if (f) run(f.dataset.i, f, e); });
 document.addEventListener("change", e => { const f = e.target.closest?.("[data-c]"); if (f) run(f.dataset.c, f, e); });
@@ -94,10 +96,10 @@ document.addEventListener("contextmenu", e => { const b = e.target.closest?.("[d
 // ---------- pilha de telas ligada ao botão voltar ----------
 const layers = []; let free = 0, timer = 0, pend = false; const later = [];
 history.replaceState({ n: 0 }, "");
-function open(l) { layers.push(l); const n = layers.length; if (free) { free--; history.replaceState({ n }, ""); } else if (pend) later.push(() => history.pushState({ n }, "")); else history.pushState({ n }, ""); return l; }
+function open(l) { mexeu = performance.now(); layers.push(l); const n = layers.length; if (free) { free--; history.replaceState({ n }, ""); } else if (pend) later.push(() => history.pushState({ n }, "")); else history.pushState({ n }, ""); return l; }
 export const layer = l => open(l);
 const devolve = k => { free += k; clearTimeout(timer); timer = setTimeout(() => { if (free) { const n = free; free = 0; pend = true; history.go(-n); } }, 0); };
-export function close(l) { const i = l ? layers.indexOf(l) : layers.length - 1; if (i < 0) return; const out = layers.splice(i); out.reverse().forEach(x => x.hide()); devolve(out.length); settle(); }
+export function close(l) { const i = l ? layers.indexOf(l) : layers.length - 1; if (i < 0) return; mexeu = performance.now(); const out = layers.splice(i); out.reverse().forEach(x => x.hide()); devolve(out.length); settle(); }
 // tira só esta camada e deixa as de cima abertas
 export function solta(l) { const i = layers.indexOf(l); if (i < 0) return; layers.splice(i, 1); l.hide?.(); devolve(1); settle(); }
 // voltar em qualquer outra aba leva ao início antes de sair do aplicativo
@@ -110,7 +112,7 @@ addEventListener("popstate", e => {
   const st = e.state, n = st?.n || 0; if (!st && location.hash.startsWith("#/")) { history.replaceState({ n: layers.length, pula: 1, aba: naAba ? 1 : 0 }, ""); return; }
   pend = false; if (sozinho || later.length) { sozinho = false; later.splice(0).forEach(f => f()); if (st?.pula && !layers.length && !n) degrau(); else ajusta(); return; }
   if (!layers.length && naAba && !n && !st?.aba) { naAba = false; openTab("inicio"); if (st?.pula) degrau(); return; }
-  if (layers.length > n && !st?.x) { while (layers.length > n) { const l = layers.at(-1), preso = l.guard && !l.guard(); if (preso || l.sujo?.()) { history.pushState({ n: layers.length }, ""); if (!preso) sai(l); return; } layers.pop().hide(); } settle(); }
+  if (layers.length > n && !st?.x) { while (layers.length > n) { const l = layers.at(-1), preso = l.guard && !l.guard(); if (preso || l.sujo?.()) { history.pushState({ n: layers.length }, ""); if (!preso) sai(l); return; } layers.pop().hide(); mexeu = performance.now(); } settle(); }
   if (st?.pula && layers.length === n) degrau(); ajusta();
 });
 export const back = () => { if (layers.length) sai(layers.at(-1)); }; export const closeAll = () => { if (layers.length) close(layers[0]); };
@@ -118,8 +120,11 @@ export const top = () => layers.at(-1);
 const screens = () => layers.filter(l => l.kind === "screen"); export const telas = () => screens();
 function settle() { const s = screens(); document.body.classList.toggle("deep", s.length > 0); document.body.classList.toggle("dark-top", Boolean(s.at(-1)?.dark)); s.forEach((l, i) => l.el.classList.toggle("under", i < s.length - 1)); $("#tabs")?.classList.toggle("under", s.length > 0 && !wide()); layers.filter(l => l.kind === "screen").at(-1)?.show?.(); if (!s.length) tabs[S.tab]?.show?.(); ajusta(); }
 const V = {}; export const view = (n, f, o = {}) => { V[n] = { f, o }; };
+// toque duplo no mesmo botão: a segunda tela, folha ou pergunta igual não abre por cima da primeira
+const igual = (k, s) => { const t = layers.at(-1); return t?.kind === k && t.sinal === s && performance.now() - t.em < 600 ? t : null; }, resumo = p => Object.entries(p).map(([k, v]) => k + ":" + (v && typeof v === "object" ? v.id || "" : v)).join();
 export function go(n, p = {}, opt = {}) {
-  const { f, o } = V[n], el = node(`<section class="screen ${o.cls || ""}" data-view="${n}"></section>`), l = { kind: "screen", el, dark: o.dark, name: n, p, offs: [] };
+  const sinal = n + "|" + resumo(p), ja = igual("screen", sinal); if (ja) return ja;
+  const { f, o } = V[n], el = node(`<section class="screen ${o.cls || ""}" data-view="${n}"></section>`), l = { kind: "screen", el, dark: o.dark, name: n, p, offs: [], sinal, em: performance.now() };
   const ctx = context(l); l.hide = () => { l.offs.forEach(x => x()); el.inert = true; const a = !calm && el.animate(o.up ? [{ transform: "none" }, { transform: "translateY(100%)" }] : o.fade ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: `translateX(${l.dx || 0}px)` }, { transform: "translateX(100%)" }], { duration: o.fade ? 180 : 360, easing: EASE, fill: "forwards" }); if (a) a.finished.finally(() => el.remove()); else el.remove(); };
   $(layers.at(-1)?.kind === "sheet" && o.cls === "viewer" ? "#over" : "#stack").append(el); const r = f(el, p, ctx); if (r?.show) l.show = r.show; if (r?.guard) l.guard = r.guard; if (r?.sujo) l.sujo = r.sujo; open(l);
   if (!calm && !opt.still) el.animate(o.up ? [{ transform: "translateY(100%)" }, { transform: "none" }] : o.fade ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: "translateX(100%)" }, { transform: "none" }], { duration: o.fade ? 200 : 420, easing: EASE });
@@ -157,11 +162,12 @@ let ct = 0; addEventListener("looply:mudou", () => { clearTimeout(ct); ct = setT
 
 // ---------- folha inferior ----------
 export function sheet(content, o = {}) {
+  const sinal = (o.title ?? "") + "|" + (o.cls || "") + "|" + (typeof content === "string" ? content.length : 1), ja = igual("sheet", sinal); if (ja) return ja;
   const wrap = node(`<div class="veil ${o.cls || ""}"><div class="sheet ${o.full ? "full" : ""}" role="dialog" aria-modal="true"><div class="grab"><i></i></div>${o.title !== undefined ? `<header class="sheet-h"><h2>${esc(o.title)}</h2>${o.done ? `<button class="pill" data-a="sheet-done">${esc(o.done)}</button>` : `<button class="round sm" data-a="sheet-x" aria-label="Fechar">${ic("xmark")}</button>`}</header>` : ""}<div class="sheet-b scroll"></div></div></div>`);
-  const box = $(".sheet", wrap), body = $(".sheet-b", wrap), l = { kind: "sheet", el: wrap, body, offs: [], sujo: o.sujo };
+  const box = $(".sheet", wrap), body = $(".sheet-b", wrap), l = { kind: "sheet", el: wrap, body, offs: [], sujo: o.sujo, sinal, em: performance.now() };
   l.paint = v => paint(body, typeof v === "function" ? v() : v); l.close = () => close(l); own(wrap, { "sheet-x": () => sai(l), "sheet-done": () => o.onDone ? o.onDone(l) : close(l), ...(o.acts || {}) });
   l.hide = () => { l.offs.forEach(f => f()); o.onClose?.(); wrap.style.pointerEvents = "none"; wrap.inert = true; if (calm) return wrap.remove(); wrap.animate([{ backgroundColor: getComputedStyle(wrap).backgroundColor }, { backgroundColor: "transparent" }], { duration: 260, fill: "forwards" }); box.animate([{ transform: getComputedStyle(box).transform === "none" ? "translateY(0)" : getComputedStyle(box).transform }, { transform: wide() ? "translateY(30px) scale(.97)" : "translateY(105%)", opacity: wide() ? 0 : 1 }], { duration: 300, easing: EASE, fill: "forwards" }).finished.finally(() => wrap.remove()); };
-  $("#over").append(wrap); if (content) l.paint(content); open(l); wrap.addEventListener("click", e => { if (e.target === wrap) sai(l); });
+  $("#over").append(wrap); if (content) l.paint(content); open(l); wrap.addEventListener("click", e => { if (e.target === wrap && performance.now() - l.em > 350) sai(l); });
   if (!calm) { wrap.animate([{ backgroundColor: "transparent" }, {}], { duration: 260 }); box.animate([{ transform: wide() ? "translateY(30px) scale(.97)" : "translateY(100%)", opacity: wide() ? 0 : 1 }, { transform: "none", opacity: 1 }], { duration: 420, easing: EASE }); }
   let y0 = null, d = 0, t0 = 0; box.addEventListener("pointerdown", e => { if (e.pointerType === "mouse" && !e.target.closest(".grab")) return; if (e.target.closest(".grab,.sheet-h") && !e.target.closest("button")) { y0 = e.clientY; t0 = Date.now(); box.setPointerCapture(e.pointerId); } });
   box.addEventListener("pointermove", e => { if (y0 === null) return; d = Math.max(0, e.clientY - y0); box.style.transform = `translateY(${d}px)`; });
@@ -171,10 +177,10 @@ export function sheet(content, o = {}) {
 
 // ---------- menu que nasce do toque ----------
 export function menu(from, items, o = {}) {
-  items = items.filter(Boolean); const r = from.getBoundingClientRect(), wrap = node(`<div class="veil menu-veil ${o.lift ? "lift" : ""} ${!o.lift && from.closest(".escuro,.camera,.story,.viewer,.call") ? "escuro" : ""}"></div>`), box = node(`<div class="menu glass" role="menu">${items.map((x, i) => x === "-" ? "<hr>" : `<button role="menuitem" class="${x.red ? "red" : ""}" data-n="${i}"><span>${esc(x.t)}</span>${ic(x.i || "")}</button>`).join("")}</div>`), l = { kind: "menu", el: wrap };
+  items = items.filter(Boolean); const r = from.getBoundingClientRect(), wrap = node(`<div class="veil menu-veil ${o.lift ? "lift" : ""} ${!o.lift && from.closest(".escuro,.camera,.story,.viewer,.call") ? "escuro" : ""}"></div>`), box = node(`<div class="menu glass" role="menu">${items.map((x, i) => x === "-" ? "<hr>" : `<button role="menuitem" class="${x.red ? "red" : ""}" data-n="${i}"><span>${esc(x.t)}</span>${ic(x.i || "")}</button>`).join("")}</div>`), l = { kind: "menu", el: wrap, em: performance.now() };
   let ghost = null; if (o.lift) { ghost = from.cloneNode(true); ghost.classList.add("ghost"); ghost.style.cssText += `;position:fixed;margin:0;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${Math.min(r.height, innerHeight * .55)}px;overflow:hidden`; const casca = node(`<div class="${esc(from.parentElement?.className || "")}" style="display:contents!important"></div>`); casca.append(ghost); wrap.append(casca); from.style.visibility = "hidden"; }
   let bar = null; if (o.react) { bar = node(`<div class="reacts glass">${[...new Set([...(o.mine && !o.react.includes(o.mine) ? [o.mine] : []), ...o.react])].map(e => `<button data-e="${e}" class="${e === o.mine ? "on" : ""}">${e}</button>`).join("")}${o.maisReact ? `<button data-mais aria-label="Outro emoji">${ic("plus")}</button>` : ""}</div>`); bar.addEventListener("click", e => { if (e.target.closest("[data-mais]")) { buzz(); close(l); return setTimeout(o.maisReact, 60); } const b = e.target.closest("[data-e]"); if (b) { buzz(); close(l); o.onReact(b.dataset.e); } }); wrap.append(bar); }
-  box.addEventListener("click", e => { const b = e.target.closest("[data-n]"); if (b) { close(l); Promise.resolve(items[b.dataset.n].f?.()).catch(oops); } }); wrap.addEventListener("click", e => { if (e.target === wrap || e.target.closest(".ghost")) close(l); }); wrap.append(box); $("#over").append(wrap);
+  box.addEventListener("click", e => { const b = e.target.closest("[data-n]"); if (b) { close(l); Promise.resolve(items[b.dataset.n].f?.()).catch(oops); } }); wrap.addEventListener("click", e => { if ((e.target === wrap || e.target.closest(".ghost")) && performance.now() - l.em > 300) close(l); }); wrap.append(box); $("#over").append(wrap);
   const bh = box.offsetHeight, bw = box.offsetWidth, pad = 10; let gy = r.top, gh = ghost ? Math.min(r.height, innerHeight * .55) : r.height, need = gh + bh + (bar ? 62 : 0) + 24;
   if (ghost) { gy = clamp(r.top, (bar ? 72 : 14), Math.max(bar ? 72 : 14, innerHeight - need + (bar ? 62 : 0) - 14)); requestAnimationFrame(() => { ghost.style.transition = `transform .36s ${EASE}`; ghost.style.transform = `translateY(${gy - r.top}px) scale(1.02)`; }); }
   const right = r.left + r.width / 2 > innerWidth / 2, below = ghost || r.bottom + bh + 12 < innerHeight || r.top < bh + 20; const left = clamp(right ? r.right - bw : r.left, pad, innerWidth - bw - pad);
@@ -186,7 +192,8 @@ export function menu(from, items, o = {}) {
 // ---------- alerta ----------
 // vazio: deixa salvar sem nada escrito (apagar uma legenda, um apelido)
 export const ask = ({ title, text = "", ok = "OK", red = false, input = null, cancel = "Cancelar", type = "text", value = "", vazio = false }) => new Promise(done => {
-  const wrap = node(`<div class="veil alert-veil"><form class="alert glass solid" role="alertdialog"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ""}${input !== null ? `<input class="field" type="${type}" placeholder="${esc(input)}" value="${esc(value)}" autocomplete="off">` : ""}<div>${cancel ? `<button type="button">${esc(cancel)}</button>` : ""}<button class="b ${red ? "red" : ""}">${esc(ok)}</button></div></form></div>`), l = { kind: "alert", el: wrap }; let out = null;
+  if (igual("alert", title)) return done(null);
+  const wrap = node(`<div class="veil alert-veil"><form class="alert glass solid" role="alertdialog"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ""}${input !== null ? `<input class="field" type="${type}" placeholder="${esc(input)}" value="${esc(value)}" autocomplete="off">` : ""}<div>${cancel ? `<button type="button">${esc(cancel)}</button>` : ""}<button class="b ${red ? "red" : ""}">${esc(ok)}</button></div></form></div>`), l = { kind: "alert", el: wrap, sinal: title, em: performance.now() }; let out = null;
   l.hide = () => { wrap.remove(); done(out); }; $("form", wrap).addEventListener("submit", e => { e.preventDefault(); out = input !== null ? $("input", wrap).value.trim() : true; if (input !== null && !out && !vazio) { out = null; const i = $("input", wrap); i.focus(); buzz([10, 40, 10]); if (!calm) i.animate([0, -7, 6, -4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 260 }); return; } close(l); }); $("button[type=button]", wrap)?.addEventListener("click", () => close(l)); $("#over").append(wrap); open(l);
   if (!calm) $(".alert", wrap).animate([{ transform: "scale(1.15)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: EASE }); $("input", wrap)?.focus();
 });

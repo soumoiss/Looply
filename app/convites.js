@@ -33,15 +33,18 @@ export async function verConvites() {
   } catch (e) { console.warn(e); } finally { indo = false; if (denovo) { denovo = false; setTimeout(verConvites, 300); } }
 }
 
-const tira = () => { el?.remove(); el = null; fila = []; }, atual = () => { fila = fila.filter(vale); return fila.find(x => !noJogo(x) && (x.k === "convite" || !ocupada())); };
+let visto = "", desde = 0; const tira = () => { el?.remove(); el = null; fila = []; }, atual = () => { fila = fila.filter(vale); return fila.find(x => !noJogo(x) && (x.k === "convite" || !ocupada())); };
 const DIZ = { convite: "está convidando você para jogar", pedido: "quer jogar", aceitou: "aceitou jogar", entrou: "aceitou você no" };
 function desenha() {
   const x = atual(); if (!x || document.querySelector(".rtr")) { el?.remove(); el = null; if (fila.length) { clearTimeout(desenha.t); desenha.t = setTimeout(desenha, 2500); } return; }
+  if (!el || visto !== chave(x)) { visto = chave(x); desde = Date.now(); }
   if (!el) { el = node(`<div class="cvt" role="alertdialog" aria-label="Convite de jogo"></div>`); document.body.append(el); own(el, { sim: () => responde(true), nao: () => responde(false) }); let y = null; const solta = () => { y = null; }; el.addEventListener("pointerdown", e => { y = e.clientY; }); el.addEventListener("pointerup", solta); el.addEventListener("pointercancel", solta); el.addEventListener("pointermove", e => { if (y !== null && y - e.clientY > 30) { y = null; adia(); } }); }
   const resp = x.k === "convite" || x.k === "pedido"; paint(el, h`<div class="cvt-c glass solid" data-k="${chave(x)}">${avatar(person(x.de), 48)}<span class="t"><b>${nameOf(person(x.de))}</b><small>${DIZ[x.k]} ${x.tipo === "velha" ? "Jogo da Velha" : NOMES[x.tipo]}</small></span><span class="cvt-j">${arte(x.tipo)}</span><div class="cvt-b">${resp ? h`<button class="btn soft" data-a="nao">Recusar</button><button class="btn" data-a="sim">Aceitar</button>` : h`<button class="btn soft" data-a="nao">Depois</button><button class="btn" data-a="sim">Jogar</button>`}</div></div>`);
 }
 // arrastou o cartão para cima: sai da frente sem responder (o jogo continua esperando na aba Jogos)
 function adia() { const x = atual(); if (x) feitos.set(chave(x), agoraS()); desenha(); }
+// viu e seguiu usando o aplicativo: o cartão não fica tampando a tela
+document.addEventListener("pointerdown", e => { if (el && !el.contains(e.target) && Date.now() - desde > 9000) adia(); }, { capture: true, passive: true });
 async function responde(sim) {
   const x = atual(); if (!x) return; feitos.set(chave(x), agoraS()); fila = fila.filter(y => y !== x); desenha(); buzz(8);
   try {
